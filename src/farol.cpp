@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -32,6 +33,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include <map>
 
 const double INF = std::numeric_limits<double>::infinity();
 const double EPS = 1e-4;
@@ -307,6 +309,7 @@ struct Material {
     Vec3 ke;
     const Texture* tex;       // se != nullptr, a cor vem da textura
     double kr = 0;            // REFLEXÃO tipo espelho: 0 = nada, 1 = espelho perfeito (usado no mar)
+    std::string nome;         // nome do material (aparece no quadro de info ao clicar no objeto)
     Material() : shininess(1), tex(nullptr) {}
     Material(Vec3 ka, Vec3 kd, Vec3 ks, double sh, Vec3 ke = Vec3(0, 0, 0))
         : ka(ka), kd(kd), ks(ks), shininess(sh), ke(ke), tex(nullptr) {}
@@ -1039,6 +1042,7 @@ bool inShadow(const Scene& s, const Ray& toLight, double distToLight, const Ligh
     return false;
 }
 
+static bool gDestaque = true;          // destaque amarelo do objeto selecionado (caixa na aba Material)
 const Object* gSelected = nullptr;     // objeto escolhido pelo PICK (aparece com um brilho amarelo)
 
 Vec3 shade(const Scene& s, const Ray& ray, const Hit& hit) {
@@ -1190,14 +1194,14 @@ static void buildScene(Scene& scene) {
     // ---- Texturas (arquivos .bmp na mesma pasta do executável) ----
 
     // ---- Materiais ----
-    Material areia   {{0.30, 0.27, 0.20}, {0.76, 0.70, 0.50}, {0.05, 0.05, 0.05}, 4};
-    Material torre   {{0.35, 0.35, 0.35}, {0.90, 0.90, 0.88}, {0.30, 0.30, 0.30}, 20};
-    Material telhado {{0.30, 0.05, 0.05}, {0.75, 0.12, 0.10}, {0.50, 0.50, 0.50}, 40};
-    Material lampada {{0.00, 0.00, 0.00}, {0.10, 0.10, 0.05}, {0.00, 0.00, 0.00}, 1, {1.0, 0.90, 0.45}};
-    Material boia    {{0.30, 0.05, 0.05}, {0.90, 0.40, 0.10}, {0.90, 0.90, 0.90}, 60};
-    Material madeira {{0.18, 0.10, 0.05}, {0.45, 0.28, 0.14}, {0.10, 0.10, 0.10}, 8};
-    Material pedra   {{0.20, 0.20, 0.22}, {0.50, 0.50, 0.55}, {0.15, 0.15, 0.15}, 12};
-    Material tecido  {{0.35, 0.28, 0.02}, {0.95, 0.75, 0.10}, {0.05, 0.05, 0.05}, 3};
+    Material areia   {{0.30, 0.27, 0.20}, {0.76, 0.70, 0.50}, {0.05, 0.05, 0.05}, 4}; areia.nome = "Areia";
+    Material torre   {{0.35, 0.35, 0.35}, {0.90, 0.90, 0.88}, {0.30, 0.30, 0.30}, 20}; torre.nome = "Torre Listrada";
+    Material telhado {{0.30, 0.05, 0.05}, {0.75, 0.12, 0.10}, {0.50, 0.50, 0.50}, 40}; telhado.nome = "Telhado";
+    Material lampada {{0.00, 0.00, 0.00}, {0.10, 0.10, 0.05}, {0.00, 0.00, 0.00}, 1, {1.0, 0.90, 0.45}}; lampada.nome = "Lampada";
+    Material boia    {{0.30, 0.05, 0.05}, {0.90, 0.40, 0.10}, {0.90, 0.90, 0.90}, 60}; boia.nome = "Boia Laranja";
+    Material madeira {{0.18, 0.10, 0.05}, {0.45, 0.28, 0.14}, {0.10, 0.10, 0.10}, 8}; madeira.nome = "Madeira";
+    Material pedra   {{0.20, 0.20, 0.22}, {0.50, 0.50, 0.55}, {0.15, 0.15, 0.15}, 12}; pedra.nome = "Pedra Cinza";
+    Material tecido  {{0.35, 0.28, 0.02}, {0.95, 0.75, 0.10}, {0.05, 0.05, 0.05}, 3}; tecido.nome = "Tecido";
     if (okAreia)   areia.tex = &texAreia;
     if (okListras) torre.tex = &texListras;
 
@@ -1212,8 +1216,8 @@ static void buildScene(Scene& scene) {
     // MAR: plano um pouco abaixo da areia, na frente da praia (z de 7.8 a 9.5).
     //   Ele passa também por baixo da areia, para não sobrar fresta entre os dois.
     //   kr = 0.55 -> reflete o farol, o lampião, o barco e o brilho das luzes.
-    Material agua {{0.02, 0.05, 0.10}, {0.05, 0.16, 0.28}, {0.90, 0.90, 0.90}, 120};
-    agua.kr = 0.55;
+    Material agua {{0.02, 0.05, 0.10}, {0.05, 0.16, 0.28}, {0.90, 0.90, 0.90}, 120}; agua.nome = "Agua";
+    agua.kr = 0.60;
     scene.add(new Plane("mar", {0, 0.44, 0}, {0, 1, 0}, {0.5, 0.34, 0.5}, {9.5, 0.54, 9.5}, agua));
 
     // farol: cilindro (com listras) + varanda + lâmpada (esfera) + telhado (cone)
@@ -1227,10 +1231,10 @@ static void buildScene(Scene& scene) {
     // POSTO DE SALVA-VIDAS - todas as peças são modeladas em volta da ORIGEM (chão em y = 0,
     //   frente virada para o mar, +z) e depois recebem as MESMAS transformações:
     //   1) rotação de 15° em torno do eixo Y   2) TRANSLAÇÃO até o lugar final na areia
-    Material vermelhoSV {{0.30, 0.05, 0.04}, {0.85, 0.12, 0.10}, {0.35, 0.35, 0.35}, 25};
-    Material amareloSV  {{0.32, 0.26, 0.04}, {0.95, 0.78, 0.12}, {0.30, 0.30, 0.30}, 20};
-    Material brancoSV   {{0.30, 0.30, 0.30}, {0.92, 0.92, 0.90}, {0.20, 0.20, 0.20}, 15};
-    Material vidro      {{0.02, 0.03, 0.06}, {0.06, 0.10, 0.18}, {0.90, 0.90, 0.90}, 90};
+    Material vermelhoSV {{0.30, 0.05, 0.04}, {0.85, 0.12, 0.10}, {0.35, 0.35, 0.35}, 25}; vermelhoSV.nome = "Vermelho Posto";
+    Material amareloSV  {{0.32, 0.26, 0.04}, {0.95, 0.78, 0.12}, {0.30, 0.30, 0.30}, 20}; amareloSV.nome = "Amarelo Posto";
+    Material brancoSV   {{0.30, 0.30, 0.30}, {0.92, 0.92, 0.90}, {0.20, 0.20, 0.20}, 15}; brancoSV.nome = "Branco Posto";
+    Material vidro      {{0.02, 0.03, 0.06}, {0.06, 0.10, 0.18}, {0.90, 0.90, 0.90}, 90}; vidro.nome = "Vidro";
     Mat4 giraPosto = rotationY(15), levaPosto = translation({3.1, 0.5, 6.0});
     std::vector<Object*> posto;                                    // peças que recebem as transformações
 
@@ -1299,7 +1303,7 @@ static void buildScene(Scene& scene) {
     // BOLA DE PRAIA (modelo beach_ball.obj, com TEXTURA e normais suaves) no lugar da boia.
     //   loadOBJ deixa a bola com 0.35 de diâmetro (~70 cm), apoiada em y = 0; ela é girada em torno
     //   do próprio centro (para os gomos aparecerem inclinados) e levada à areia.
-    Material plasticoBola {{0.30, 0.30, 0.30}, {0.90, 0.90, 0.90}, {0.60, 0.60, 0.60}, 50};
+    Material plasticoBola {{0.30, 0.30, 0.30}, {0.90, 0.90, 0.90}, {0.60, 0.60, 0.60}, 50}; plasticoBola.nome = "Plastico da bola";
     if (okBola) plasticoBola.tex = &texBola;
     Mesh* bola = scene.add(new Mesh("bola_de_praia", plasticoBola));
     const double diamBola = 0.35;
@@ -1319,7 +1323,7 @@ static void buildScene(Scene& scene) {
     //   O arquivo vem com o eixo Z para cima, então ele é deitado de volta com uma rotação
     //   em X; depois recebe uma ESCALA não uniforme leve (um pouco mais larga em x),
     //   um giro em Y e a translação até a areia.
-    Material pedraTex = pedra;
+    Material pedraTex = pedra; pedraTex.nome = "Pedra com textura";
     if (okRocha) pedraTex.tex = &texRocha;
     Mesh* rocha = scene.add(new Mesh("pedra", pedraTex));
     if (loadOBJ(*rocha, findAsset("Rock_1.OBJ").c_str(), 1.8) > 0) {
@@ -1360,7 +1364,7 @@ static void buildScene(Scene& scene) {
     // MODELO .OBJ: estrela-do-mar lida de arquivo (estrela.obj, na pasta do executável).
     //   loadOBJ deixa o modelo com 0.35 de largura (~70 cm), centrado na origem e apoiado em y = 0;
     //   depois ele é girado e levado ao lugar com as mesmas transformações das outras malhas.
-    Material coral {{0.30, 0.12, 0.08}, {0.95, 0.45, 0.30}, {0.25, 0.25, 0.25}, 10};
+    Material coral {{0.30, 0.12, 0.08}, {0.95, 0.45, 0.30}, {0.25, 0.25, 0.25}, 10}; coral.nome = "Coral";
     Mesh* estrela = scene.add(new Mesh("estrela_do_mar", coral));
     int nTri = loadOBJ(*estrela, findAsset("estrela.obj").c_str(), 0.35);
     if (nTri > 0) {
@@ -1378,7 +1382,7 @@ static void buildScene(Scene& scene) {
     //   na interface (ex.: Eye = (5, 3, 4) e At = (13, 12, 16)).
     Vec3 centroCena(5.0, 0.5, 5.0);
     Vec3 posLua = centroCena + normalize(Vec3(0.45, 0.65, 0.62)) * 22.0;
-    Material luaMat {{0, 0, 0}, {0.05, 0.05, 0.05}, {0, 0, 0}, 1, {0.92, 0.93, 0.85}};
+    Material luaMat {{0, 0, 0}, {0.05, 0.05, 0.05}, {0, 0, 0}, 1, {0.92, 0.93, 0.85}}; luaMat.nome = "Lua";
     Sphere* lua = scene.add(new Sphere("lua", posLua, 1.2, luaMat));
     lua->castsShadow = false;      // senão ela taparia a própria luz
 
@@ -1395,6 +1399,99 @@ static void buildScene(Scene& scene) {
 
 
     scene.updateBoxes();
+}
+
+// ============================================================
+// RELATORIO "REQUISITOS": numeros tirados da cena de verdade (nada escrito a mao).
+//  Responde o que o professor pode pedir e que antes so dava para ver abrindo o codigo:
+//  quantos materiais distintos, que tipos de objeto, quais luzes, texturas, malhas,
+//  espelhamento, primeiro octante, camera... Tudo e CONTADO agora, em cima da cena.
+// ============================================================
+static std::string fmt(const char* f, ...) {
+    char b[600];
+    va_list a; va_start(a, f); std::vsnprintf(b, sizeof(b), f, a); va_end(a);
+    return b;
+}
+
+static const char* tipoDe(const Object* o) {
+    if (dynamic_cast<const Sphere*>(o))   return "Esfera";
+    if (dynamic_cast<const Plane*>(o))    return "Plano";
+    if (dynamic_cast<const Cylinder*>(o)) return "Cilindro";
+    if (dynamic_cast<const Cone*>(o))     return "Cone";
+    if (dynamic_cast<const Mesh*>(o))     return "Malha";
+    return "?";
+}
+
+static const char* nomeTextura(const Texture* t) {
+    if (!t) return "-";
+    if (t == &texAreia)   return "areia.bmp";
+    if (t == &texListras) return "listras.bmp";
+    if (t == &texBola)    return "beach_ball.bmp";
+    if (t == &texRocha)   return "Rock_1.bmp";
+    return "?";
+}
+
+static bool vIgual(const Vec3& a, const Vec3& b) {
+    return std::fabs(a.x - b.x) < 1e-9 && std::fabs(a.y - b.y) < 1e-9 && std::fabs(a.z - b.z) < 1e-9;
+}
+// Dois materiais sao o MESMO se todos os coeficientes (e a textura) forem iguais.
+static bool mesmoMat(const Material& a, const Material& b) {
+    return vIgual(a.ka, b.ka) && vIgual(a.kd, b.kd) && vIgual(a.ks, b.ks) && vIgual(a.ke, b.ke) &&
+           std::fabs(a.shininess - b.shininess) < 1e-9 && std::fabs(a.kr - b.kr) < 1e-9 && a.tex == b.tex;
+}
+
+struct GrupoMat { Material m; std::vector<const Object*> usos; };
+
+// Junta os objetos que usam o mesmo material: o tamanho da lista = quantos materiais DISTINTOS existem.
+static std::vector<GrupoMat> agruparMateriais(const Scene& s) {
+    std::vector<GrupoMat> g;
+    for (const auto& up : s.objects) {
+        const Object* o = up.get();
+        bool achou = false;
+        for (auto& x : g) if (mesmoMat(x.m, o->mat)) { x.usos.push_back(o); achou = true; break; }
+        if (!achou) { GrupoMat n; n.m = o->mat; n.usos.push_back(o); g.push_back(n); }
+    }
+    return g;
+}
+
+static double det3(const Mat4& M) {          // determinante da parte 3x3: NEGATIVO = a matriz espelha
+    return M.m[0][0] * (M.m[1][1] * M.m[2][2] - M.m[1][2] * M.m[2][1])
+         - M.m[0][1] * (M.m[1][0] * M.m[2][2] - M.m[1][2] * M.m[2][0])
+         + M.m[0][2] * (M.m[1][0] * M.m[2][1] - M.m[1][1] * M.m[2][0]);
+}
+
+
+
+// ------------------------------------------------------------
+// INFO DO OBJETO (quadro no alto da coluna do meio): so o que importa para o professor.
+// Sem objeto selecionado, mostra quantos materiais distintos a cena tem.
+// ------------------------------------------------------------
+static std::string v3c(const Vec3& a) { return fmt("(%.2f, %.2f, %.2f)", a.x, a.y, a.z); }
+
+static std::string infoCena(const Scene& s) {
+    std::vector<GrupoMat> gm = agruparMateriais(s);
+    std::vector<const Texture*> texs;
+    for (const auto& up : s.objects)
+        if (up->mat.tex && std::find(texs.begin(), texs.end(), up->mat.tex) == texs.end()) texs.push_back(up->mat.tex);
+    return fmt("PICK: clique em um objeto na imagem\nCena: %d objetos, %d materiais distintos,\n%d texturas.",
+               (int)s.objects.size(), (int)gm.size(), (int)texs.size());
+}
+
+static std::string infoObjeto(const Object* o, const Scene& s) {
+    const Material& m = o->mat;
+    std::string r = fmt("Selecionado: %s (%s)\n", o->name.c_str(), tipoDe(o));
+    Vec3 lo, hi;
+    if (o->bounds(lo, hi)) {
+        bool in = lo.x > 0 && lo.y > 0 && lo.z > 0;
+        r += fmt("Centro: %s   1o octante: %s\n", v3c((lo + hi) * 0.5).c_str(), in ? "OK" : "FORA!");
+    }
+    r += fmt("Material: %s, brilho n=%g\n", m.nome.empty() ? "sem nome" : m.nome.c_str(), m.shininess);
+    r += fmt("kd %s  ks %s\n", v3c(m.kd).c_str(), v3c(m.ks).c_str());
+    std::string extra;
+    extra += m.tex ? std::string("Textura: ") + nomeTextura(m.tex) : std::string("Sem textura");
+    if (m.kr > 0) extra += fmt(" | reflexao kr=%.2f", m.kr);
+    if (det3(o->M) < 0) extra += " | ESPELHADO";
+    return r + extra;
 }
 
 // ------------------------------------------------------------
@@ -1484,13 +1581,35 @@ static Camera gCam;
 static double gCx = 0, gCy = 0, gHalf = 2.6;   // centro e meio-tamanho da janela da camera
 static std::vector<uint32_t> gPixels(IW * IH);
 static BITMAPINFO gBmi;
-static HWND hMain, hInfo, hSlider[7], hValue[7], hChk[3];
+static HWND hMain, hInfo, hChk[4];                 // Lua, Farol, Lampiao, Ambiente
 static Object* gSelObj = nullptr;
 static bool gHasPick = false;
 static int gPickX = 0, gPickY = 0;
 
 enum { ID_INFO = 50, ID_SLIDER = 100, ID_PRESET = 200, ID_MOVE = 300, ID_CLEAR = 310,
-       ID_SAVE = 320, ID_CHK = 330, ID_LOADOBJ = 340, ID_TIMER_FULL = 400, ID_TIMER_PREV = 401 };
+       ID_SAVE = 320, ID_CHK = 330, ID_LOADOBJ = 340, ID_APPLY = 350, ID_PROJ = 360, ID_ROT = 370, ID_STEP = 380,
+       ID_OBJ = 600, ID_REF = 640, ID_SHOWL = 641, ID_RESET = 650, ID_MAT = 660, ID_TAB = 620, ID_LCOMBO = 630, ID_LAPPLY = 631, ID_LHALF = 632, ID_LDBL = 633,
+       ID_TIMER_FULL = 400, ID_TIMER_PREV = 401, ID_EDIT = 500 };
+
+// ---- Camera avancada: campos de texto (Eye, At, Up, d, janela, projecao, obliqua) ----
+static HWND hEdEye[3], hEdAt[3], hEdUp[3], hEdD, hEdWin[4], hRad[3], hEdObAng, hEdObSc;
+static HWND hEdStepMove, hEdStepRot;
+// Paineis da coluna direita (Camera / Objeto / Luzes): cada controle criado entra em gPanel[k]
+static std::vector<HWND> gAll, gPanel[3];
+static HWND hTab[3];
+static HWND hObjPos[3], hObjCol[3], hObjSc[3], hObjAx[3], hObjPiv[3], hObjAng, hObjSh[6], hMirP[3], hMirN[3];
+static HWND hLCombo, hLPos[3], hLDir[3], hLCol[3];
+static HWND hRefX, hRefY, hRefZ, hRefTyped;   // PONTO DE REFERENCIA das transformacoes (3 listas + caixa "ponto digitado")
+static HWND hShDeg, hShCombo, hShAng;                              // cisalhamento: caixa "em graus" (fator = tan do angulo)
+static HWND hLCone[2], hLAtt[3], hShowL;        // spot: cone interno/externo | atenuacao a b c | "mostrar luzes na imagem"
+static Vec3 gAmbSave;                           // luz ambiente guardada enquanto a caixa "Ambiente" esta desligada
+static bool gAmbOff = false;
+static HWND hMatKa[3], hMatKd[3], hMatKs[3], hMatKe[3], hMatN, hMatKr, hMatNome, hMatList, hMatDest;
+static void fillObjPanel();
+static void fillMatPanel();
+static void fillLightPanel();      // passo dos botoes de mover (unidades) e de girar (graus)
+static HWND hAdv[16];                       // todos os campos de texto, na ordem do TAB
+static int nAdv = 0;
 
 // Camera pronta para uso (evita casos que dariam divisao por zero)
 static Camera prepCamera() {
@@ -1574,7 +1693,7 @@ static void renderFrame(int step) {
     FrameCtx fc;
     fc.cam = prepCamera();
     fc.step = step;
-    gSelected = gSelObj;
+    gSelected = gDestaque ? gSelObj : nullptr;
     parallelRows(IH, step, renderFrameRow, &fc);
     RECT r = {IMGX, IMGY, IMGX + IW, IMGY + IH};
     InvalidateRect(hMain, &r, FALSE);
@@ -1582,68 +1701,476 @@ static void renderFrame(int step) {
 }
 
 static void updateInfo(const char* extra = nullptr) {
-    char b[400];
-    if (extra) { std::sprintf(b, "%s", extra); }
-    else if (!gSelObj) {
-        std::sprintf(b, "PICK: clique em um objeto na imagem\nPara selecionar e mover.");
+    std::string b;
+    if (extra) b = extra;
+    else if (!gSelObj) b = infoCena(gScene);
+    else b = infoObjeto(gSelObj, gScene);
+    SetWindowTextA(hInfo, b.c_str());
+    if (!extra) { fillObjPanel(); fillMatPanel(); }
+}
+
+// ------------------------------------------------------------
+// CAMERA AVANCADA (requisitos 2.1 e 2.2): Eye, At, Up, distancia focal d, os 4 limites
+// da janela (xmin, xmax, ymin, ymax), tipo de projecao e parametros da obliqua.
+// Os campos de texto mostram sempre a camera atual; "Aplicar" (ou Enter) le os campos.
+// ------------------------------------------------------------
+static void syncAdvanced();
+
+static void setNum(HWND h, double v) {
+    char b[48];
+    std::sprintf(b, "%g", v);
+    SetWindowTextA(h, b);
+}
+
+// Le um numero de um campo de texto (aceita 2.5 e 2,5). Devolve false se nao for um numero.
+static bool getNum(HWND h, double& out) {
+    char b[64];
+    GetWindowTextA(h, b, sizeof(b));
+    for (char* p = b; *p; p++) if (*p == ',') *p = '.';
+    char* end = nullptr;
+    out = std::strtod(b, &end);
+    if (end == b) return false;
+    while (*end == ' ') end++;
+    return *end == 0;
+}
+
+// Camera -> campos de texto
+static void syncAdvanced() {
+    for (int k = 0; k < 3; k++) {
+        setNum(hEdEye[k], k == 0 ? gCam.eye.x : k == 1 ? gCam.eye.y : gCam.eye.z);
+        setNum(hEdAt[k],  k == 0 ? gCam.at.x  : k == 1 ? gCam.at.y  : gCam.at.z);
+        setNum(hEdUp[k],  k == 0 ? gCam.up.x  : k == 1 ? gCam.up.y  : gCam.up.z);
+    }
+    setNum(hEdD, gCam.d);
+    setNum(hEdWin[0], gCam.xmin); setNum(hEdWin[1], gCam.xmax);
+    setNum(hEdWin[2], gCam.ymin); setNum(hEdWin[3], gCam.ymax);
+    setNum(hEdObAng, gCam.obliqueAngle);
+    setNum(hEdObSc, gCam.obliqueScale);
+    for (int k = 0; k < 3; k++)
+        SendMessage(hRad[k], BM_SETCHECK, (int)gCam.proj == k ? BST_CHECKED : BST_UNCHECKED, 0);
+}
+
+// Campos de texto -> camera (so muda se TODOS os valores forem validos)
+static void applyAdvanced() {
+    double e[3], a[3], u[3], d, w[4], ang, sc;
+    bool ok = true;
+    for (int k = 0; k < 3; k++) ok = getNum(hEdEye[k], e[k]) && getNum(hEdAt[k], a[k]) && getNum(hEdUp[k], u[k]) && ok;
+    for (int k = 0; k < 4; k++) ok = getNum(hEdWin[k], w[k]) && ok;
+    ok = getNum(hEdD, d) && getNum(hEdObAng, ang) && getNum(hEdObSc, sc) && ok;
+    if (!ok) { updateInfo("Valor invalido nos campos da\ncamera. Use numeros (ex.: 2.5)."); return; }
+
+    Vec3 eye(e[0], e[1], e[2]), at(a[0], a[1], a[2]), up(u[0], u[1], u[2]);
+    if (length(eye - at) < 1e-6) { updateInfo("Eye e At nao podem ser iguais."); return; }
+    if (length(up) < 1e-9)       { updateInfo("Up nao pode ser (0, 0, 0)."); return; }
+    if (!(d > 0))                { updateInfo("A distancia focal d deve ser > 0."); return; }
+    if (!(w[0] < w[1]) || !(w[2] < w[3])) { updateInfo("A janela precisa de xmin < xmax\ne ymin < ymax."); return; }
+
+    gCam.eye = eye; gCam.at = at; gCam.up = up; gCam.d = d;
+    gCam.xmin = w[0]; gCam.xmax = w[1]; gCam.ymin = w[2]; gCam.ymax = w[3];
+    gCam.obliqueAngle = ang; gCam.obliqueScale = sc;
+    gCx = (gCam.xmin + gCam.xmax) / 2; gCy = (gCam.ymin + gCam.ymax) / 2;
+    gHalf = (gCam.xmax - gCam.xmin) / 2;
+    syncAdvanced();                     // reescreve os campos com a camera aplicada
+    updateInfo("Camera aplicada.");
+    renderFrame(1);
+}
+
+
+// ------------------------------------------------------------
+// PAINEL OBJETO: posicao, cor e transformacoes do objeto selecionado (pick), tudo digitado.
+// Cada acao e UMA matriz 4x4 aplicada por cima das anteriores (Object::apply):
+//   Ir para = T(destino - centro) | Escala = T(c) S T(-c) | Eixo = T(c) Rquat T(-c)
+//   Cisalhamento = T(c) H T(-c)   | Espelho = reflexao pelo plano (ponto, normal)
+// ------------------------------------------------------------
+// RESETAR TUDO: refaz a cena do zero (buildScene), volta a camera e as luzes ao inicio e solta a selecao.
+// Objetos carregados com "Carregar .obj..." tambem somem, porque a cena inteira e reconstruida.
+static void resetAll() {
+    if (MessageBoxA(hMain, "Resetar o projeto inteiro (objetos, cores, luzes e camera)?", "Resetar tudo",
+                    MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+    gSelObj = nullptr; gSelected = nullptr; gHasPick = false;
+    gScene = Scene();                    // cena vazia (solta os objetos antigos)
+    buildScene(gScene);                  // mesma construcao do inicio do programa
+    for (int k = 0; k < 4; k++) SendMessage(hChk[k], BM_SETCHECK, BST_CHECKED, 0);
+    gAmbOff = false;
+    gCam = Camera();                     // camera padrao
+    gCx = (gCam.xmin + gCam.xmax) / 2; gCy = (gCam.ymin + gCam.ymax) / 2;
+    gHalf = (gCam.xmax - gCam.xmin) / 2;
+    syncAdvanced();
+    fillLightPanel();
+    updateInfo();
+    renderFrame(1);
+}
+
+static bool getVec(HWND* h, int n, double* v) {
+    for (int k = 0; k < n; k++) if (!getNum(h[k], v[k])) return false;
+    return true;
+}
+static void setVec(HWND* h, int n, const double* v) { for (int k = 0; k < n; k++) setNum(h[k], v[k]); }
+
+static void fillObjPanel() {
+    if (!gSelObj || !hObjPos[0]) return;
+    Vec3 lo, hi;
+    if (gSelObj->bounds(lo, hi)) {
+        Vec3 c = (lo + hi) * 0.5;
+        double v[3] = {c.x, c.y, c.z};
+        setVec(hObjPos, 3, v);
+    }
+    const Vec3& d = gSelObj->mat.kd;
+    double w[3] = {d.x, d.y, d.z};
+    setVec(hObjCol, 3, w);
+}
+
+// ------------------------------------------------------------
+// LUZES LIGADAS AOS OBJETOS: a esfera "lua" e a fonte direcional, a "lampada" e a luz pontual do farol
+// e o "lampiao" e o spot. Mover a esfera (botoes X+, "Ir para"...) move a luz de verdade, e mudar a luz
+// na aba Luzes move a esfera. Assim a sombra muda quando voce mexe no "sol" ou na lampada.
+// ------------------------------------------------------------
+static const Vec3 kCentroCena(5.0, 0.5, 5.0);        // para onde a luz direcional aponta (centro da cena)
+
+static Object* achaObj(const char* nome) {
+    for (auto& o : gScene.objects) if (o->name == nome) return o.get();
+    return nullptr;
+}
+static bool centroDe(const Object* o, Vec3& c) {
+    Vec3 lo, hi;
+    if (!o || !o->bounds(lo, hi)) return false;
+    c = (lo + hi) * 0.5;
+    return true;
+}
+static const char* esferaDaLuz(const Light& L) {
+    return L.type == Light::LIGHT_DIRECTIONAL ? "lua" : L.type == Light::LIGHT_POINT ? "lampada" : "lampiao";
+}
+static void moveCentroPara(const char* nome, Vec3 novo) {
+    Object* o = achaObj(nome);
+    Vec3 c;
+    if (o && centroDe(o, c)) o->apply(translation(novo - c));
+}
+// objeto -> luz (chamar depois de mover/girar/escalar um objeto)
+static void syncLights() {
+    for (Light& L : gScene.lights) {
+        Vec3 c;
+        if (!centroDe(achaObj(esferaDaLuz(L)), c)) continue;
+        if (L.type == Light::LIGHT_DIRECTIONAL) {
+            Vec3 d = kCentroCena - c;
+            if (length(d) > 1e-6) L.dir = normalize(d);       // direcional: so a DIRECAO importa
+        } else {
+            L.pos = c;
+        }
+    }
+}
+
+// PONTO DE REFERENCIA das transformacoes (escala, giro e cisalhamento): o ponto que FICA PARADO.
+//   Cada eixo escolhe uma posicao na caixa do objeto: minimo, centro ou maximo (listas X, Y, Z).
+//   Ex.: Y = "base" -> o objeto cresce so para cima; X = "esquerda" -> estica so para a direita.
+//   Padrao: X centro, Y base, Z centro (o objeto fica apoiado no chao).
+//   Ou, com a caixa "Usar o ponto digitado" marcada, vale o ponto dos campos px py pz.
+// Matriz final = T(ref) * Transformacao * T(-ref), feita por around().
+static bool refPoint(const Vec3& lo, const Vec3& hi, Vec3& out) {
+    if (SendMessage(hRefTyped, BM_GETCHECK, 0, 0) == BST_CHECKED) {
+        double pv[3];
+        if (!getVec(hObjPiv, 3, pv)) { updateInfo("Ponto digitado invalido:\ndigite 3 numeros nos campos\n\"Ponto digitado\"."); return false; }
+        out = Vec3(pv[0], pv[1], pv[2]);
+        return true;
+    }
+    auto pega = [](HWND h, double mn, double mx) {
+        int i = (int)SendMessage(h, CB_GETCURSEL, 0, 0);
+        return i == 0 ? mn : i == 2 ? mx : (mn + mx) * 0.5;
+    };
+    out = Vec3(pega(hRefX, lo.x, hi.x), pega(hRefY, lo.y, hi.y), pega(hRefZ, lo.z, hi.z));
+    return true;
+}
+
+static void objectAction(int k) {
+    if (!gSelObj) { updateInfo("Selecione um objeto: clique nele\nna imagem (pick)."); return; }
+    Vec3 lo, hi;
+    if (!gSelObj->bounds(lo, hi)) { updateInfo("Este objeto nao tem caixa:\ncentro indefinido."); return; }
+    Vec3 c = (lo + hi) * 0.5;
+    double v[6], w[3];
+    const char* bad = "Valores invalidos:\ndigite apenas numeros.";
+    switch (k) {
+    case 0:                                                    // IR PARA: leva o centro ate (x, y, z)
+        if (!getVec(hObjPos, 3, v)) { updateInfo(bad); return; }
+        gSelObj->apply(translation(Vec3(v[0] - c.x, v[1] - c.y, v[2] - c.z)));
+        break;
+    case 1: {                                                  // COR (kd = cor; ka = 40% dela; tira a textura)
+        if (!getVec(hObjCol, 3, v) || v[0] < 0 || v[1] < 0 || v[2] < 0 || v[0] > 1 || v[1] > 1 || v[2] > 1) {
+            updateInfo("Cor invalida: R, G e B entre 0 e 1."); return;
+        }
+        Material& m = gSelObj->mat;
+        m.kd = Vec3(v[0], v[1], v[2]); m.ka = m.kd * 0.4; m.tex = nullptr; m.nome = "Cor personalizada";
+        break;
+    }
+    case 2: {                                                  // ESCALA em torno do PONTO DE REFERENCIA
+        if (!getVec(hObjSc, 3, v)) { updateInfo(bad); return; }
+        if (v[0] == 0 || v[1] == 0 || v[2] == 0) { updateInfo("Escala nao pode ser 0."); return; }
+        Vec3 ref;
+        if (!refPoint(lo, hi, ref)) return;
+        gSelObj->apply(around(scaling(Vec3(v[0], v[1], v[2])), ref));
+        break;
+    }
+    case 3: {                                                  // ROTACAO por EIXO ARBITRARIO (quaternio)
+        double ang;
+        if (!getVec(hObjAx, 3, v) || !getNum(hObjAng, ang)) { updateInfo(bad); return; }
+        Vec3 ax(v[0], v[1], v[2]);
+        if (length(ax) < 1e-9) { updateInfo("O eixo nao pode ser (0,0,0)."); return; }
+        // O eixo passa pelo PONTO DE REFERENCIA (a "dobradica"): base, centro ou ponto digitado.
+        Vec3 pivo;
+        if (!refPoint(lo, hi, pivo)) return;
+        gSelObj->apply(around(Quat::fromAxisAngle(normalize(ax), ang).toMatrix(), pivo));
+        break;
+    }
+    case 4: {                                                  // CISALHAMENTO em torno do PONTO DE REFERENCIA
+        if (!getVec(hObjSh, 6, v)) { updateInfo(bad); return; }
+        if (SendMessage(hShDeg, BM_GETCHECK, 0, 0) == BST_CHECKED) {   // modo GRAUS: um so cisalhamento, fator = tan(angulo)
+            double ang;
+            if (!getNum(hShAng, ang)) { updateInfo("Digite o angulo em graus (so numero)."); return; }
+            if (ang <= -89.99 || ang >= 89.99) { updateInfo("Cisalhamento em graus: angulo entre\n-89.99 e 89.99 (tan de 90 nao existe)."); return; }
+            int q = (int)SendMessage(hShCombo, CB_GETCURSEL, 0, 0);
+            if (q < 0 || q > 5) q = 0;
+            for (int i = 0; i < 6; i++) v[i] = 0;
+            v[q] = std::tan(ang * PI / 180);
+        }
+        Vec3 ref;
+        if (!refPoint(lo, hi, ref)) return;
+        gSelObj->apply(around(shearing(v[0], v[1], v[2], v[3], v[4], v[5]), ref));
+        break;
+    }
+    default: {                                                 // ESPELHO pelo plano (ponto, normal)
+        if (!getVec(hMirP, 3, v) || !getVec(hMirN, 3, w)) { updateInfo(bad); return; }
+        Vec3 n(w[0], w[1], w[2]);
+        if (length(n) < 1e-9) { updateInfo("A normal do plano nao pode ser 0."); return; }
+        gSelObj->apply(mirrorPlane(Vec3(v[0], v[1], v[2]), normalize(n)));
+        break;
+    }
+    }
+    syncLights();                                              // se mexeu na lua/lampada/lampiao, a luz acompanha
+    gScene.updateBoxes();
+    gHasPick = false;
+    updateInfo();
+    renderFrame(1);
+}
+
+// ------------------------------------------------------------
+// PAINEL LUZES: ambiente, direcional (lua), pontual (farol) e spot (lampiao).
+// Cor = intensidade (R G B); posicao / direcao conforme o tipo.
+// ------------------------------------------------------------
+static void fillLightPanel() {
+    int s = (int)SendMessage(hLCombo, CB_GETCURSEL, 0, 0);
+    if (s < 0) s = 0;
+    double z[3] = {0, 0, 0};
+    setVec(hLPos, 3, z); setVec(hLDir, 3, z);
+    if (s == 0) {
+        double c[3] = {gScene.ambient.x, gScene.ambient.y, gScene.ambient.z};
+        setVec(hLCol, 3, c);
+    } else if ((size_t)(s - 1) < gScene.lights.size()) {
+        const Light& L = gScene.lights[s - 1];
+        double p[3] = {L.pos.x, L.pos.y, L.pos.z}, d[3] = {L.dir.x, L.dir.y, L.dir.z}, c[3] = {L.color.x, L.color.y, L.color.z};
+        if (L.type == Light::LIGHT_DIRECTIONAL) {                  // lua: a "posicao" e o centro da esfera da lua
+            Vec3 cl;
+            if (!centroDe(achaObj("lua"), cl)) cl = kCentroCena - L.dir * 22.0;
+            double pl[3] = {cl.x, cl.y, cl.z};
+            setVec(hLPos, 3, pl);
+        } else setVec(hLPos, 3, p);
+        if (L.type != Light::LIGHT_POINT) setVec(hLDir, 3, d);
+        setVec(hLCol, 3, c);
+        if (L.type == Light::LIGHT_SPOT) {
+            setNum(hLCone[0], std::acos(L.innerCos) * 180 / PI);
+            setNum(hLCone[1], std::acos(L.outerCos) * 180 / PI);
+        }
+        if (L.type != Light::LIGHT_DIRECTIONAL) { setNum(hLAtt[0], L.a); setNum(hLAtt[1], L.b); setNum(hLAtt[2], L.c); }
+    }
+    if (s == 0 || (size_t)(s - 1) >= gScene.lights.size() || gScene.lights[s - 1].type != Light::LIGHT_SPOT) {
+        SetWindowTextA(hLCone[0], ""); SetWindowTextA(hLCone[1], "");
+    }
+    if (s == 0 || (size_t)(s - 1) >= gScene.lights.size() || gScene.lights[s - 1].type == Light::LIGHT_DIRECTIONAL) {
+        for (int k = 0; k < 3; k++) SetWindowTextA(hLAtt[k], "");
+    }
+}
+
+static void lightAction(int what) {                           // 0 = aplicar, 1 = intensidade x0.5, 2 = x2
+    int s = (int)SendMessage(hLCombo, CB_GETCURSEL, 0, 0);
+    if (s < 0) s = 0;
+    double col[3];
+    if (!getVec(hLCol, 3, col) || col[0] < 0 || col[1] < 0 || col[2] < 0) {
+        updateInfo("Cor/intensidade da luz invalida:\n3 numeros maiores ou iguais a 0."); return;
+    }
+    double f = (what == 1) ? 0.5 : (what == 2) ? 2.0 : 1.0;
+    Vec3 color(col[0] * f, col[1] * f, col[2] * f);
+    if (s == 0) {
+        gScene.ambient = color;
+        if (gAmbOff) { gAmbOff = false; SendMessage(hChk[3], BM_SETCHECK, BST_CHECKED, 0); }   // editou: liga de volta
+    } else if ((size_t)(s - 1) < gScene.lights.size()) {
+        Light& L = gScene.lights[s - 1];
+        double p[3], d[3];
+        bool luaPorPosicao = false;
+        if (L.type == Light::LIGHT_DIRECTIONAL) {
+            // LUA: voce pode digitar a POSICAO da lua (a direcao vira "da lua ate o centro da cena")
+            // ou a DIRECAO (a lua vai para o lado de onde a luz vem). Vale o campo que voce mudou.
+            if (!getVec(hLPos, 3, p)) { updateInfo("Posicao invalida: digite 3 numeros."); return; }
+            Vec3 np(p[0], p[1], p[2]), cl;
+            if (!centroDe(achaObj("lua"), cl)) cl = kCentroCena - L.dir * 22.0;
+            if (length(np - cl) > 1e-3) {
+                Vec3 dd = kCentroCena - np;
+                if (length(dd) < 1e-6) { updateInfo("A lua nao pode ficar no centro da cena\n(de la sairia luz para lugar nenhum)."); return; }
+                L.dir = normalize(dd);
+                moveCentroPara("lua", np);
+                luaPorPosicao = true;
+            }
+        } else {
+            if (!getVec(hLPos, 3, p)) { updateInfo("Posicao invalida: digite 3 numeros."); return; }
+            L.pos = Vec3(p[0], p[1], p[2]);
+            moveCentroPara(esferaDaLuz(L), L.pos);                // a esfera da lampada acompanha a luz
+        }
+        if (L.type != Light::LIGHT_POINT && !luaPorPosicao) {
+            if (!getVec(hLDir, 3, d) || length(Vec3(d[0], d[1], d[2])) < 1e-9) {
+                updateInfo("Direcao invalida: 3 numeros, nao todos 0."); return;
+            }
+            L.dir = normalize(Vec3(d[0], d[1], d[2]));
+            if (L.type == Light::LIGHT_DIRECTIONAL) {             // a lua vai para o lado de onde a luz vem
+                Vec3 c; double dist = 22;
+                if (centroDe(achaObj("lua"), c) && length(c - kCentroCena) > 1) dist = length(c - kCentroCena);
+                moveCentroPara("lua", kCentroCena - L.dir * dist);
+            }
+        }
+        if (L.type == Light::LIGHT_SPOT) {                        // FOCO: cone interno (luz cheia) e externo (luz zero)
+            double ci, ce;
+            if (!getNum(hLCone[0], ci) || !getNum(hLCone[1], ce) || ci < 0 || ce > 89 || ci >= ce) {
+                updateInfo("Cone invalido: interno < externo,\nentre 0 e 89 graus."); return;
+            }
+            L.innerCos = std::cos(ci * PI / 180); L.outerCos = std::cos(ce * PI / 180);
+        }
+        if (L.type != Light::LIGHT_DIRECTIONAL) {                 // atenuacao 1/(a + b d + c d^2)
+            double at[3];
+            if (!getVec(hLAtt, 3, at) || at[0] < 0 || at[1] < 0 || at[2] < 0 || (at[0] + at[1] + at[2]) <= 0) {
+                updateInfo("Atenuacao invalida: a, b, c >= 0\ne nao todos 0."); return;
+            }
+            L.a = at[0]; L.b = at[1]; L.c = at[2];
+        }
+        L.color = color;
+        gScene.updateBoxes();
+    }
+    fillLightPanel();
+    updateInfo("Luz alterada.");
+    renderFrame(1);
+}
+
+// ------------------------------------------------------------
+// PAINEL MATERIAL: todos os parametros de brilho/cor do objeto selecionado (modelo de Phong):
+//   ka = ambiente | kd = difuso | ks = especular | n = brilho (shininess) | ke = emissao (luz propria) | kr = reflexao
+// shade(): cor = ke + ka*ambiente + soma das luzes (kd*N.L + ks*(R.V)^n). ke = 0 apaga a luz propria do objeto.
+// A lista permite escolher qualquer objeto pelo nome (inclusive a lua, que fica fora da imagem e nao da para clicar).
+// ------------------------------------------------------------
+static void fillMatPanel() {
+    if (!hMatList) return;
+    SendMessage(hMatList, CB_RESETCONTENT, 0, 0);
+    int sel = -1, i = 0;
+    for (auto& up : gScene.objects) {
+        SendMessageA(hMatList, CB_ADDSTRING, 0, (LPARAM)up->name.c_str());
+        if (up.get() == gSelObj) sel = i;
+        i++;
+    }
+    SendMessage(hMatList, CB_SETCURSEL, sel, 0);
+    if (!gSelObj) {
+        SetWindowTextA(hMatNome, "Sem selecao: clique num objeto ou use a lista.");
+        HWND* campos[4] = {hMatKa, hMatKd, hMatKs, hMatKe};
+        for (int g = 0; g < 4; g++) for (int k = 0; k < 3; k++) SetWindowTextA(campos[g][k], "");
+        SetWindowTextA(hMatN, ""); SetWindowTextA(hMatKr, "");
+        return;
+    }
+    const Material& m = gSelObj->mat;
+    std::string t = "Material: " + (m.nome.empty() ? std::string("(sem nome)") : m.nome);
+    if (m.tex) t += " [textura]";
+    SetWindowTextA(hMatNome, t.c_str());
+    double a[3] = {m.ka.x, m.ka.y, m.ka.z}, d[3] = {m.kd.x, m.kd.y, m.kd.z}, sp[3] = {m.ks.x, m.ks.y, m.ks.z}, e[3] = {m.ke.x, m.ke.y, m.ke.z};
+    setVec(hMatKa, 3, a); setVec(hMatKd, 3, d); setVec(hMatKs, 3, sp); setVec(hMatKe, 3, e);
+    setNum(hMatN, m.shininess); setNum(hMatKr, m.kr);
+}
+
+static void materialAction(int what) {                        // 0 = aplicar os campos, 1 = so apagar a emissao (ke = 0)
+    if (!gSelObj) { updateInfo("Selecione um objeto: clique nele\nna imagem ou escolha na aba Material."); return; }
+    Material& m = gSelObj->mat;
+    std::string extra;
+    if (what == 1) {
+        m.ke = Vec3(0, 0, 0);
     } else {
-        Vec3 lo, hi;
-        bool ok = true;
-        Vec3 ctr;
-        if (gSelObj->bounds(lo, hi)) { ok = lo.x > 0 && lo.y > 0 && lo.z > 0; ctr = (lo + hi) * 0.5; }
-        std::sprintf(b, "Selecionado: %s\nCentro: (%.2f, %.2f, %.2f)\n1o octante: %s",
-                     gSelObj->name.c_str(), ctr.x, ctr.y, ctr.z, ok ? "OK" : "FORA!");
+        double a[3], d[3], sp[3], e[3], n, kr;
+        if (!getVec(hMatKa, 3, a) || !getVec(hMatKd, 3, d) || !getVec(hMatKs, 3, sp) || !getVec(hMatKe, 3, e) ||
+            !getNum(hMatN, n) || !getNum(hMatKr, kr)) { updateInfo("Material invalido: digite so numeros."); return; }
+        for (int k = 0; k < 3; k++)
+            if (a[k] < 0 || d[k] < 0 || sp[k] < 0 || e[k] < 0) { updateInfo("ka, kd, ks e ke: numeros >= 0."); return; }
+        if (n < 1) { updateInfo("Brilho n (shininess): numero >= 1."); return; }
+        if (kr < 0 || kr > 1) { updateInfo("Reflexao kr: entre 0 e 1."); return; }
+        bool mudouCor = length(Vec3(a[0], a[1], a[2]) - m.ka) > 1e-6 || length(Vec3(d[0], d[1], d[2]) - m.kd) > 1e-6;
+        m.ka = Vec3(a[0], a[1], a[2]); m.kd = Vec3(d[0], d[1], d[2]); m.ks = Vec3(sp[0], sp[1], sp[2]);
+        m.ke = Vec3(e[0], e[1], e[2]); m.shininess = n; m.kr = kr;
+        if (mudouCor && m.tex) { m.tex = nullptr; extra = "textura tirada para a cor valer"; }
     }
-    SetWindowTextA(hInfo, b);
+    if (m.nome.find("(editado)") == std::string::npos) m.nome += " (editado)";
+    if (extra.empty()) updateInfo();
+    else { std::string msg = "Material alterado:\n" + extra + "."; updateInfo(msg.c_str()); }
+    fillMatPanel();
+    renderFrame(1);
 }
 
-static void applyWindow() {
-    gCam.xmin = gCx - gHalf; gCam.xmax = gCx + gHalf;
-    gCam.ymin = gCy - gHalf; gCam.ymax = gCy + gHalf;
+static void showPanel(int k) {
+    for (int p = 0; p < 3; p++)
+        for (HWND h : gPanel[p]) ShowWindow(h, p == k ? SW_SHOW : SW_HIDE);
+    if (k == 1) { fillObjPanel(); fillMatPanel(); }
+    if (k == 2) fillLightPanel();
 }
 
-static void updateValueLabels() {
-    char b[32];
-    for (int k = 0; k < 7; k++) {
-        int v = (int)SendMessage(hSlider[k], TBM_GETPOS, 0, 0);
-        std::sprintf(b, "%.1f", v / 10.0);
-        SetWindowTextA(hValue[k], b);
+// ------------------------------------------------------------
+// CAMERA PELO TECLADO (fluida): segurar a tecla repete; cada passo mostra uma previa rapida
+// (renderFrame(2)) e a imagem completa sai 0,25 s depois da ultima tecla.
+//   setas: andar (frente/tras/lados) | PgUp/PgDn: subir/descer | A/D: girar | W/S: olhar cima/baixo
+// ------------------------------------------------------------
+static Vec3 rotAround(Vec3 v, Vec3 axis, double deg) {        // formula de Rodrigues
+    double a = deg * PI / 180, c = std::cos(a), s = std::sin(a);
+    return v * c + cross(axis, v) * s + axis * (dot(axis, v) * (1 - c));
+}
+
+static bool navCamera(WPARAM key) {
+    Vec3 f = normalize(gCam.at - gCam.eye), up = normalize(gCam.up), r = normalize(cross(f, up));
+    double dist = length(gCam.at - gCam.eye), mv = 0.4, ang = 4.0;
+    Vec3 d(0, 0, 0);
+    switch (key) {
+    case VK_UP:    d = f * mv; break;
+    case VK_DOWN:  d = f * (-mv); break;
+    case VK_RIGHT: d = r * mv; break;
+    case VK_LEFT:  d = r * (-mv); break;
+    case VK_PRIOR: d = up * mv; break;
+    case VK_NEXT:  d = up * (-mv); break;
+    case 'A': case 'D': {
+        Vec3 nf = rotAround(f, up, key == 'A' ? ang : -ang);
+        gCam.at = gCam.eye + nf * dist;
+        break;
     }
-}
-
-static void readSliders() {
-    int v[7];
-    for (int k = 0; k < 7; k++) v[k] = (int)SendMessage(hSlider[k], TBM_GETPOS, 0, 0);
-    gCam.eye = Vec3(v[0] / 10.0, v[1] / 10.0, v[2] / 10.0);
-    gCam.at  = Vec3(v[3] / 10.0, v[4] / 10.0, v[5] / 10.0);
-    gHalf = v[6] / 10.0;
-    applyWindow();
-    updateValueLabels();
-}
-
-static int toSlider(double v) { int r = (int)(v * 10.0 + 0.5); return r < 0 ? 0 : r; }
-
-static void syncSliders() {
-    SendMessage(hSlider[0], TBM_SETPOS, TRUE, toSlider(gCam.eye.x));
-    SendMessage(hSlider[1], TBM_SETPOS, TRUE, toSlider(gCam.eye.y));
-    SendMessage(hSlider[2], TBM_SETPOS, TRUE, toSlider(gCam.eye.z));
-    SendMessage(hSlider[3], TBM_SETPOS, TRUE, toSlider(gCam.at.x));
-    SendMessage(hSlider[4], TBM_SETPOS, TRUE, toSlider(gCam.at.y));
-    SendMessage(hSlider[5], TBM_SETPOS, TRUE, toSlider(gCam.at.z));
-    SendMessage(hSlider[6], TBM_SETPOS, TRUE, toSlider(gHalf));
-    updateValueLabels();
+    case 'W': case 'S': {
+        Vec3 nf = rotAround(f, r, key == 'W' ? ang : -ang);
+        if (std::fabs(dot(nf, up)) > 0.98) return true;        // nao deixa virar de cabeca para baixo
+        gCam.at = gCam.eye + nf * dist;
+        break;
+    }
+    default: return false;
+    }
+    gCam.eye += d; gCam.at += d;
+    syncAdvanced();
+    renderFrame(2);
+    SetTimer(hMain, ID_TIMER_FULL, 250, NULL);
+    return true;
 }
 
 static void loadPreset(int id) {
     gCam = makePreset(id);
     gCx = (gCam.xmin + gCam.xmax) / 2; gCy = (gCam.ymin + gCam.ymax) / 2;
     gHalf = (gCam.xmax - gCam.xmin) / 2;
-    syncSliders();
+    syncAdvanced();
 }
 
 static HWND mk(const char* cls, const char* txt, DWORD style, int x, int y, int w, int h, int id) {
     HWND c = CreateWindowExA(0, cls, txt, WS_CHILD | WS_VISIBLE | style, x, y, w, h, hMain,
                              (HMENU)(INT_PTR)id, GetModuleHandle(NULL), NULL);
+    gAll.push_back(c);
     return c;
 }
 
@@ -1654,36 +2181,195 @@ static BOOL CALLBACK setFontProc(HWND h, LPARAM) {
 
 static void createControls() {
     const int x0 = 515, pw = 280;
-    hInfo = mk("STATIC", "", SS_LEFT, x0, 5, pw, 50, ID_INFO);
+    hInfo = mk("STATIC", "", SS_LEFT, x0, 5, pw, 78, ID_INFO);
 
-    mk("STATIC", "Mover o objeto selecionado:", 0, x0, 60, pw, 16, 0);
+    mk("STATIC", "Mover o objeto selecionado:", 0, x0, 88, pw, 16, 0);
     const char* mv[6] = {"X-", "X+", "Y-", "Y+", "Z-", "Z+"};
-    for (int k = 0; k < 6; k++) mk("BUTTON", mv[k], BS_PUSHBUTTON, x0 + k * 38, 78, 34, 24, ID_MOVE + k);
-    mk("BUTTON", "Limpar", BS_PUSHBUTTON, x0 + 232, 78, 48, 24, ID_CLEAR);
+    for (int k = 0; k < 6; k++) mk("BUTTON", mv[k], BS_PUSHBUTTON, x0 + k * 38, 106, 34, 24, ID_MOVE + k);
+    mk("BUTTON", "Limpar", BS_PUSHBUTTON, x0 + 232, 106, 48, 24, ID_CLEAR);
 
-    mk("STATIC", "Camera (arraste os controles):", 0, x0, 110, pw, 16, 0);
-    const char* names[7] = {"Eye X", "Eye Y", "Eye Z", "At X", "At Y", "At Z", "Janela"};
-    for (int k = 0; k < 7; k++) {
-        int y = 128 + k * 24;
-        mk("STATIC", names[k], SS_LEFT, x0, y + 3, 50, 16, 0);
-        hSlider[k] = mk("msctls_trackbar32", "", TBS_HORZ | TBS_NOTICKS, x0 + 50, y, 170, 22, ID_SLIDER + k);
-        if (k < 6) SendMessage(hSlider[k], TBM_SETRANGE, TRUE, MAKELONG(0, 250));
-        else       SendMessage(hSlider[k], TBM_SETRANGE, TRUE, MAKELONG(5, 90));   // meio-tamanho da janela: 0.5 a 9.0
-        hValue[k] = mk("STATIC", "", SS_LEFT, x0 + 226, y + 3, 50, 16, 0);
-    }
+    mk("STATIC", "Girar o objeto selecionado:", 0, x0, 136, pw, 16, 0);
+    const char* rt[6] = {"Rx-", "Rx+", "Ry-", "Ry+", "Rz-", "Rz+"};
+    for (int k = 0; k < 6; k++) mk("BUTTON", rt[k], BS_PUSHBUTTON, x0 + k * 38, 154, 34, 24, ID_ROT + k);
 
-    mk("STATIC", "Visoes prontas:", 0, x0, 300, pw, 16, 0);
+    // Passos dos botoes acima: voce escolhe quanto o objeto anda (unidades do MUNDO) e quanto gira (graus)
+    mk("STATIC", "Mover (unid.):", SS_LEFT, x0, 188, 72, 16, 0);
+    hEdStepMove = mk("EDIT", "0.25", WS_BORDER | ES_AUTOHSCROLL, x0 + 74, 185, 46, 20, ID_STEP);
+    mk("STATIC", "Girar (graus):", SS_LEFT, x0 + 140, 188, 76, 16, 0);
+    hEdStepRot = mk("EDIT", "15", WS_BORDER | ES_AUTOHSCROLL, x0 + 218, 185, 46, 20, ID_STEP + 1);
+
+    mk("STATIC", "Visoes prontas:", 0, x0, 224, pw, 16, 0);
     for (int k = 0; k < 8; k++)
-        mk("BUTTON", presetNames[k], BS_PUSHBUTTON, x0 + (k % 2) * 142, 318 + (k / 2) * 28, 138, 24, ID_PRESET + k);
+        mk("BUTTON", presetNames[k], BS_PUSHBUTTON, x0 + (k % 2) * 142, 242 + (k / 2) * 28, 138, 24, ID_PRESET + k);
 
-    mk("STATIC", "Luzes:", 0, x0, 436, pw, 16, 0);
-    const char* ln[3] = {"Lua", "Farol", "Lampiao"};
-    for (int k = 0; k < 3; k++) {
-        hChk[k] = mk("BUTTON", ln[k], BS_AUTOCHECKBOX, x0 + k * 92, 454, 88, 20, ID_CHK + k);
+    mk("STATIC", "Luzes ligadas (desmarque para apagar):", 0, x0, 364, pw, 16, 0);
+    const char* ln[4] = {"Lua", "Farol", "Lampiao", "Ambiente"};
+    const int lx[4] = {0, 52, 112, 192}, lw[4] = {50, 58, 78, 88};
+    for (int k = 0; k < 4; k++) {
+        hChk[k] = mk("BUTTON", ln[k], BS_AUTOCHECKBOX, x0 + lx[k], 382, lw[k], 20, ID_CHK + k);
         SendMessage(hChk[k], BM_SETCHECK, BST_CHECKED, 0);
     }
-    mk("BUTTON", "Salvar imagem", BS_PUSHBUTTON, x0, 484, 136, 26, ID_SAVE);
-    mk("BUTTON", "Carregar .obj...", BS_PUSHBUTTON, x0 + 142, 484, 138, 26, ID_LOADOBJ);
+    mk("BUTTON", "Salvar imagem", BS_PUSHBUTTON, x0, 416, 136, 26, ID_SAVE);
+    mk("BUTTON", "Carregar .obj...", BS_PUSHBUTTON, x0 + 142, 416, 138, 26, ID_LOADOBJ);
+
+    // ---- 2a coluna: CAMERA AVANCADA (campos de texto) ----
+    //   Digite os valores, use TAB para pular de campo e ENTER (ou o botao Aplicar) para gerar a imagem.
+    // Abas do painel da direita
+    mk("BUTTON", "Resetar tudo (cena, luzes e camera)", BS_PUSHBUTTON, x0, 504, pw, 26, ID_RESET);
+    mk("STATIC", "Painel da direita (editar):", 0, x0, 452, pw, 16, 0);
+    const char* tn[3] = {"Camera", "Objeto", "Luzes"};
+    for (int k = 0; k < 3; k++)
+        hTab[k] = mk("BUTTON", tn[k], BS_AUTORADIOBUTTON | BS_PUSHLIKE | (k == 0 ? WS_GROUP : 0), x0 + k * 94, 470, 90, 26, ID_TAB + k);
+    SendMessage(hTab[0], BM_SETCHECK, BST_CHECKED, 0);
+
+    const int x1 = 810;
+    size_t s0 = gAll.size();
+    auto edit = [&](int x, int y, int w) {
+        HWND h = mk("EDIT", "", WS_BORDER | ES_AUTOHSCROLL, x, y, w, 20, ID_EDIT + nAdv);
+        hAdv[nAdv++] = h;
+        return h;
+    };
+    mk("STATIC", "Camera avancada (digite os valores, TAB para\navancar, ENTER ou Aplicar para gerar):", 0, x1, 5, 280, 32, 0);
+
+    mk("STATIC", "Eye", SS_LEFT, x1, 45, 34, 16, 0);
+    for (int k = 0; k < 3; k++) hEdEye[k] = edit(x1 + 40 + k * 80, 42, 72);
+    mk("STATIC", "At", SS_LEFT, x1, 73, 34, 16, 0);
+    for (int k = 0; k < 3; k++) hEdAt[k] = edit(x1 + 40 + k * 80, 70, 72);
+    mk("STATIC", "Up", SS_LEFT, x1, 101, 34, 16, 0);
+    for (int k = 0; k < 3; k++) hEdUp[k] = edit(x1 + 40 + k * 80, 98, 72);
+
+    mk("STATIC", "d", SS_LEFT, x1, 129, 34, 16, 0);
+    hEdD = edit(x1 + 40, 126, 72);
+    mk("STATIC", "(so vale na perspectiva)", SS_LEFT, x1 + 118, 129, 170, 16, 0);
+
+    mk("STATIC", "Janela (coordenadas de camera):", 0, x1, 157, 280, 16, 0);
+    mk("STATIC", "xmin", SS_LEFT, x1, 179, 34, 16, 0);  hEdWin[0] = edit(x1 + 40, 176, 72);
+    mk("STATIC", "xmax", SS_LEFT, x1 + 130, 179, 34, 16, 0);  hEdWin[1] = edit(x1 + 170, 176, 72);
+    mk("STATIC", "ymin", SS_LEFT, x1, 207, 34, 16, 0);  hEdWin[2] = edit(x1 + 40, 204, 72);
+    mk("STATIC", "ymax", SS_LEFT, x1 + 130, 207, 34, 16, 0);  hEdWin[3] = edit(x1 + 170, 204, 72);
+
+    mk("STATIC", "Projecao:", 0, x1, 237, 280, 16, 0);
+    const char* pn[3] = {"Perspectiva", "Ortografica", "Obliqua"};
+    for (int k = 0; k < 3; k++)
+        hRad[k] = mk("BUTTON", pn[k], BS_AUTORADIOBUTTON | (k == 0 ? WS_GROUP : 0), x1 + k * 94, 255, 92, 20, ID_PROJ + k);
+
+    mk("STATIC", "Obliqua:  angulo (graus)", SS_LEFT, x1, 287, 130, 16, 0);
+    hEdObAng = edit(x1 + 135, 284, 60);
+    mk("STATIC", "escala", SS_LEFT, x1, 315, 130, 16, 0);
+    hEdObSc = edit(x1 + 135, 312, 60);
+    mk("STATIC", "(escala 0.5 = cabinet, 1.0 = cavalier)", SS_LEFT, x1, 337, 280, 16, 0);
+
+    mk("BUTTON", "Aplicar", BS_PUSHBUTTON, x1, 365, 136, 28, ID_APPLY);
+    mk("STATIC", "Teclado (clique na imagem antes):\nsetas = andar | PgUp/PgDn = subir/descer\nA/D = girar | W/S = olhar p/ cima/baixo", 0, x1, 410, 280, 64, 0);
+
+    gPanel[0].assign(gAll.begin() + s0, gAll.end());
+
+    auto Lb = [&](const char* t, int x, int y, int w) { mk("STATIC", t, SS_LEFT, x, y, w, 16, 0); };
+    auto Ed = [&](int x, int y, int w, const char* t) { return mk("EDIT", t, WS_BORDER | ES_AUTOHSCROLL, x, y, w, 20, 0); };
+    auto Bt = [&](const char* t, int x, int y, int w, int id) { mk("BUTTON", t, BS_PUSHBUTTON, x, y, w, 22, id); };
+
+    // ---- Painel OBJETO ----
+    size_t s1 = gAll.size();
+    Lb("OBJETO selecionado (clique nele na imagem):", x1, 5, 290);
+    Lb("Posicao do centro (x y z):", x1, 28, 200);
+    for (int k = 0; k < 3; k++) hObjPos[k] = Ed(x1 + k * 66, 44, 62, "");
+    Bt("Ir para", x1 + 204, 43, 80, ID_OBJ + 0);
+    Lb("Cor (R G B, de 0 a 1):", x1, 70, 200);
+    for (int k = 0; k < 3; k++) hObjCol[k] = Ed(x1 + k * 66, 86, 62, "");
+    Bt("Aplicar cor", x1 + 204, 85, 80, ID_OBJ + 1);
+    Lb("Escala (sx sy sz):", x1, 112, 200);
+    for (int k = 0; k < 3; k++) hObjSc[k] = Ed(x1 + k * 66, 128, 62, "1");
+    Bt("Escalar", x1 + 204, 127, 80, ID_OBJ + 2);
+    Lb("Girar em torno de um eixo (ex ey ez):", x1, 154, 290);
+    const char* ax0[3] = {"0", "1", "0"};
+    for (int k = 0; k < 3; k++) hObjAx[k] = Ed(x1 + k * 66, 170, 62, ax0[k]);
+    Lb("angulo (graus):", x1, 200, 90);
+    hObjAng = Ed(x1 + 95, 197, 62, "30");
+    Bt("Girar", x1 + 204, 197, 80, ID_OBJ + 3);
+    // PONTO DE REFERENCIA (o que fica parado): vale para escala, giro (eixo arbitrario e Rx/Ry/Rz) e cisalhamento
+    Lb("Ponto de referencia (o que fica parado):", x1, 226, 288);
+    auto Cb = [&](int x, const char* a0, const char* a1, const char* a2, int sel) {
+        HWND h = mk("COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL, x, 244, 94, 110, ID_REF);
+        SendMessageA(h, CB_ADDSTRING, 0, (LPARAM)a0); SendMessageA(h, CB_ADDSTRING, 0, (LPARAM)a1); SendMessageA(h, CB_ADDSTRING, 0, (LPARAM)a2);
+        SendMessage(h, CB_SETCURSEL, sel, 0);
+        return h;
+    };
+    hRefX = Cb(x1,       "esq. (x min)",  "x centro", "dir. (x max)",   1);
+    hRefY = Cb(x1 + 95,  "base (y min)",  "y centro", "topo (y max)",   0);
+    hRefZ = Cb(x1 + 190, "fundo (z min)", "z centro", "frente (z max)", 1);
+    hRefTyped = mk("BUTTON", "Usar o ponto digitado (campos abaixo)", BS_AUTOCHECKBOX, x1, 270, 288, 18, ID_REF + 100);
+    for (int k = 0; k < 3; k++) hObjPiv[k] = Ed(x1 + k * 66, 290, 62, "");
+    Lb("Cisalhamento (xy xz yx yz zx zy):", x1, 316, 192);
+    hShDeg = mk("BUTTON", "em graus", BS_AUTOCHECKBOX, x1 + 198, 314, 90, 20, ID_MAT + 5);
+    for (int k = 0; k < 3; k++) hObjSh[k] = Ed(x1 + k * 66, 332, 62, "0");
+    for (int k = 0; k < 3; k++) hObjSh[3 + k] = Ed(x1 + k * 66, 356, 62, "0");
+    Bt("Cisalhar", x1 + 204, 355, 80, ID_OBJ + 4);
+    // "em graus": libera esta linha (escolhe QUAL cisalhamento e o angulo) e trava os 6 campos de fator acima
+    hShCombo = mk("COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL, x1, 384, 196, 200, ID_MAT + 6);
+    const char* shn[6] = {"x conforme y  (xy)", "x conforme z  (xz)", "y conforme x  (yx)", "y conforme z  (yz)", "z conforme x  (zx)", "z conforme y  (zy)"};
+    for (int k = 0; k < 6; k++) SendMessageA(hShCombo, CB_ADDSTRING, 0, (LPARAM)shn[k]);
+    SendMessage(hShCombo, CB_SETCURSEL, 0, 0);
+    hShAng = Ed(x1 + 202, 384, 48, "30");
+    Lb("graus", x1 + 254, 387, 36);
+    EnableWindow(hShCombo, FALSE); EnableWindow(hShAng, FALSE);
+    Lb("Espelho: ponto do plano (px py pz):", x1, 414, 290);
+    const char* mp0[3] = {"5", "0.5", "5"}, *mn0[3] = {"1", "0", "0"};
+    for (int k = 0; k < 3; k++) hMirP[k] = Ed(x1 + k * 66, 430, 62, mp0[k]);
+    Lb("normal do plano (nx ny nz):", x1, 456, 290);
+    for (int k = 0; k < 3; k++) hMirN[k] = Ed(x1 + k * 66, 472, 62, mn0[k]);
+    Bt("Espelhar", x1 + 204, 471, 80, ID_OBJ + 5);
+    Lb("Elas se acumulam; para voltar: Resetar tudo.", x1, 500, 288);
+    // MATERIAL deste objeto (so ele muda): ka, kd, ks, ke (R G B), brilho n e reflexao kr
+    const int my = 522;
+    Lb("MATERIAL (so deste objeto):", x1, my, 170);
+    hMatDest = mk("BUTTON", "Destacar", BS_AUTOCHECKBOX, x1 + 178, my - 2, 110, 20, ID_MAT + 4);
+    SendMessage(hMatDest, BM_SETCHECK, BST_CHECKED, 0);
+    hMatNome = mk("STATIC", "", SS_LEFT, x1, my + 18, 290, 16, 0);
+    HWND* mf[4] = {hMatKa, hMatKd, hMatKs, hMatKe};
+    const char* mn[4] = {"ka", "kd", "ks", "ke"};
+    for (int g = 0; g < 4; g++) {
+        Lb(mn[g], x1, my + 41 + g * 24, 24);
+        for (int k = 0; k < 3; k++) mf[g][k] = Ed(x1 + 26 + k * 64, my + 38 + g * 24, 60, "");
+    }
+    Lb("0 = apaga", x1 + 222, my + 41 + 3 * 24, 68);
+    Lb("n", x1, my + 41 + 4 * 24, 24);
+    hMatN = Ed(x1 + 26, my + 38 + 4 * 24, 60, "");
+    Lb("kr", x1 + 100, my + 41 + 4 * 24, 24);
+    hMatKr = Ed(x1 + 126, my + 38 + 4 * 24, 60, "");
+    hMatList = mk("COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL, x1, my + 164, 140, 200, ID_MAT + 3);
+    Bt("Aplicar", x1 + 146, my + 163, 62, ID_MAT + 0);
+    Bt("ke = 0", x1 + 214, my + 163, 70, ID_MAT + 1);
+    gPanel[1].assign(gAll.begin() + s1, gAll.end());
+
+    // ---- Painel LUZES ----
+    size_t s2 = gAll.size();
+    Lb("LUZES (escolha a luz e edite):", x1, 5, 290);
+    hLCombo = mk("COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL, x1, 24, 200, 140, ID_LCOMBO);
+    const char* ln2[4] = {"Ambiente", "Lua (direcional)", "Farol (pontual)", "Lampiao (spot)"};
+    for (int k = 0; k < 4; k++) SendMessageA(hLCombo, CB_ADDSTRING, 0, (LPARAM)ln2[k]);
+    SendMessage(hLCombo, CB_SETCURSEL, 0, 0);
+    Lb("Posicao (lua, farol e lampiao):", x1, 60, 290);
+    for (int k = 0; k < 3; k++) hLPos[k] = Ed(x1 + k * 66, 78, 62, "0");
+    Lb("Direcao (lua e lampiao; para onde aponta):", x1, 108, 290);
+    for (int k = 0; k < 3; k++) hLDir[k] = Ed(x1 + k * 66, 126, 62, "0");
+    Lb("Cor = intensidade (R G B, pode passar de 1):", x1, 156, 290);
+    for (int k = 0; k < 3; k++) hLCol[k] = Ed(x1 + k * 66, 174, 62, "0");
+    Bt("Aplicar", x1, 206, 90, ID_LAPPLY);
+    Bt("Intens. x0.5", x1 + 96, 206, 92, ID_LHALF);
+    Bt("Intens. x2", x1 + 194, 206, 90, ID_LDBL);
+    Lb("Ligar/desligar: Lua, Farol, Lampiao, Ambiente.", x1, 240, 288);
+    Lb("SPOT, foco: cone cheio / cone zero (graus):", x1, 266, 290);
+    for (int k = 0; k < 2; k++) hLCone[k] = Ed(x1 + k * 66, 284, 62, "");
+    Lb("menor = mais focado", x1 + 140, 287, 150);
+    Lb("Atenuacao 1/(a + b*d + c*d^2) (a  b  c):", x1, 314, 288);
+    for (int k = 0; k < 3; k++) hLAtt[k] = Ed(x1 + k * 66, 332, 62, "");
+    hShowL = mk("BUTTON", "Mostrar a direcao da luz escolhida na imagem", BS_AUTOCHECKBOX, x1, 366, 288, 20, ID_SHOWL);
+    Lb("Lua: so a DIRECAO importa (raios paralelos).", x1, 396, 288);
+    Lb("Mover a lua so muda a sombra se mudar a direcao.", x1, 412, 288);
+    Lb("Mover a esfera lua/lampada/lampiao move a luz.", x1, 434, 288);
+    gPanel[2].assign(gAll.begin() + s2, gAll.end());
+
+    showPanel(0);
 
     EnumChildWindows(hMain, setFontProc, 0);
 }
@@ -1706,7 +2392,7 @@ static void saveCurrent() {
     gSelected = nullptr;                                   // salva sem o destaque amarelo
     parallelRows(IH, 1, saveRow, &sc);
     saveBMP("saida_gui.bmp", img, IW, IH);
-    gSelected = gSelObj;
+    gSelected = gDestaque ? gSelObj : nullptr;
     updateInfo("Imagem 500x500 salva em\nsaida_gui.bmp");
 }
 
@@ -1729,7 +2415,7 @@ static void loadObjFromDialog() {
 
     const char* nome = std::strrchr(file, '\\');
     nome = nome ? nome + 1 : file;
-    Material cinza {{0.25, 0.25, 0.27}, {0.70, 0.70, 0.75}, {0.40, 0.40, 0.40}, 30};
+    Material cinza {{0.25, 0.25, 0.27}, {0.70, 0.70, 0.75}, {0.40, 0.40, 0.40}, 30}; cinza.nome = "Cinza (.obj carregado)";
     std::unique_ptr<Mesh> m(new Mesh(nome, cinza));
     SetCursor(LoadCursor(NULL, IDC_WAIT));
     int n = loadOBJ(*m, file, 1.5);
@@ -1745,6 +2431,135 @@ static void loadObjFromDialog() {
     std::sprintf(b, "Carregado: %s\n%d triangulos (selecionado:\nuse X-/X+... para mover)", nome, n);
     updateInfo(b);
     renderFrame(1);
+}
+
+// ------------------------------------------------------------
+// RAIOS DE LUZ NA IMAGEM (caixa "Mostrar a direcao da luz escolhida na imagem" da aba Luzes): raios de verdade, lancados
+//   com a mesma interseccao do ray caster; cada reta vai da luz ate o primeiro objeto que a bloqueia.
+//   lua = raios paralelos | farol = raios para todos os lados | lampiao = raios dentro do cone
+// So desenha por cima da imagem; nao muda a imagem renderizada nem o arquivo salvo.
+// ------------------------------------------------------------
+// Ponto 3D -> pixel da imagem (a mesma geometria de Camera::rayForPixel, ao contrario).
+static bool projetar(const Camera& c, const Vec3& p, double& pxl, double& pyl) {
+    Vec3 q = p - c.eye;
+    double xe = dot(q, c.u), ye = dot(q, c.v), t = -dot(q, c.w);      // t = profundidade na frente da camera
+    double jx, jy;
+    if (c.proj == PERSPECTIVE) {
+        if (t < 1e-6) return false;                                   // atras da camera: nao aparece
+        jx = xe * c.d / t; jy = ye * c.d / t;
+    } else if (c.proj == ORTHOGRAPHIC) {
+        jx = xe; jy = ye;
+    } else {
+        double a = c.obliqueAngle * PI / 180;
+        jx = xe + t * c.obliqueScale * std::cos(a);
+        jy = ye + t * c.obliqueScale * std::sin(a);
+    }
+    pxl = (jx - c.xmin) / (c.xmax - c.xmin) * IW - 0.5;
+    pyl = (c.ymax - jy) / (c.ymax - c.ymin) * IH - 0.5;
+    pxl = minOf(maxOf(pxl, -1e5), 1e5);
+    pyl = minOf(maxOf(pyl, -1e5), 1e5);
+    return true;
+}
+
+// Linha 3D com recorte no plano da camera: se uma ponta esta atras da camera, corta e desenha o resto.
+static void linha3D(HDC dc, const Camera& c, Vec3 a, Vec3 b) {
+    if (c.proj == PERSPECTIVE) {
+        double ta = -dot(a - c.eye, c.w), tb = -dot(b - c.eye, c.w), perto = 0.05;
+        if (ta < perto && tb < perto) return;
+        if (ta < perto) a = a + (b - a) * ((perto - ta) / (tb - ta));
+        else if (tb < perto) b = b + (a - b) * ((perto - tb) / (ta - tb));
+    }
+    double x1, y1, x2, y2;
+    if (!projetar(c, a, x1, y1) || !projetar(c, b, x2, y2)) return;
+    MoveToEx(dc, IMGX + (int)x1, IMGY + (int)y1, NULL);
+    LineTo(dc, IMGX + (int)x2, IMGY + (int)y2);
+}
+
+static void rotulo3D(HDC dc, const Camera& c, const Vec3& p, const char* txt) {
+    double x, y;
+    if (projetar(c, p, x, y)) TextOutA(dc, IMGX + (int)x + 8, IMGY + (int)y - 18, txt, (int)std::strlen(txt));
+}
+
+// Lanca UM raio de luz de verdade: devolve ate onde ele chega (primeiro objeto que bloqueia a luz).
+// Mesma regra da sombra: objetos com castsShadow = false (lampadas, lua...) e os da lista "semSombra" da luz nao bloqueiam.
+static bool raioDaLuz(const Light& L, const Vec3& o, const Vec3& d, double maxT, double& tFim) {
+    tFim = maxT;
+    bool bateu = false;
+    Ray r{o, d};
+    for (const auto& up : gScene.objects) {
+        const Object* ob = up.get();
+        if (!ob->castsShadow) continue;
+        if (std::find(L.semSombra.begin(), L.semSombra.end(), ob) != L.semSombra.end()) continue;
+        Hit h;
+        if (ob->intersect(r, h) && h.t > 1e-4 && h.t < tFim) { tFim = h.t; bateu = true; }
+    }
+    return bateu;
+}
+
+// Desenha o raio como uma reta do inicio ate onde bate (com um pontinho no ponto de impacto).
+static void tracaRaio(HDC dc, const Camera& cam, const Light& L, const Vec3& o, const Vec3& d, double maxT, Vec3* fim = nullptr) {
+    double t;
+    bool bateu = raioDaLuz(L, o, d, maxT, t);
+    Vec3 f = o + d * t;
+    linha3D(dc, cam, o, f);
+    if (bateu) {
+        double x, y;
+        if (projetar(cam, f, x, y)) {
+            int cx = IMGX + (int)x, cy = IMGY + (int)y;
+            MoveToEx(dc, cx - 2, cy, NULL); LineTo(dc, cx + 3, cy);
+            MoveToEx(dc, cx, cy - 2, NULL); LineTo(dc, cx, cy + 3);
+        }
+    }
+    if (fim) *fim = f;
+}
+
+// Desenha UMA reta: a direcao para onde a luz ESCOLHIDA na aba Luzes esta apontando.
+//   lua (direcional): sai do centro da esfera "lua" e segue a direcao L.dir
+//   lampiao (spot)  : sai da posicao e segue o eixo do cone (L.dir)
+//   farol (pontual) : nao tem direcao (ilumina para todos os lados); a reta e so um exemplo (para frente e um pouco para baixo)
+// A reta vai ate o primeiro objeto que bloqueia a luz (mesma regra da sombra), com um "+" no ponto de impacto.
+static void desenhaLuzes(HDC dc, const Camera& cam) {
+    SetBkMode(dc, TRANSPARENT);
+    int s = (int)SendMessage(hLCombo, CB_GETCURSEL, 0, 0);
+    if (s <= 0 || (size_t)(s - 1) >= gScene.lights.size()) {
+        SetTextColor(dc, RGB(255, 255, 255));
+        const char* msg = "Escolha Lua, Farol ou Lampiao na aba Luzes (Ambiente nao tem direcao)";
+        TextOutA(dc, IMGX + 6, IMGY + 6, msg, (int)std::strlen(msg));
+        return;
+    }
+    const Light& L = gScene.lights[s - 1];
+    if (!L.enabled) {
+        SetTextColor(dc, RGB(255, 255, 255));
+        const char* msg = "Essa luz esta apagada (marque a caixinha ao lado da imagem)";
+        TextOutA(dc, IMGX + 6, IMGY + 6, msg, (int)std::strlen(msg));
+        return;
+    }
+    static const char* nomes[3] = {"Lua", "Farol", "Lampiao"};
+    const char* nome = (s - 1) < 3 ? nomes[s - 1] : "Luz";
+    Vec3 origem, dir = L.dir;
+    COLORREF cor;
+    if (L.type == Light::LIGHT_DIRECTIONAL) {
+        cor = RGB(150, 200, 255);
+        Vec3 c;
+        if (!centroDe(achaObj("lua"), c)) c = kCentroCena - L.dir * 22.0;
+        origem = c;
+    } else if (L.type == Light::LIGHT_POINT) {
+        cor = RGB(255, 235, 90);
+        origem = L.pos;
+        dir = normalize(Vec3(0.0, -0.29, 0.96));        // exemplo: para frente e um pouco para baixo (passa por cima da tampa da torre)
+        const char* aviso = "Farol e pontual: ilumina para todos os lados (a reta e so um exemplo)";
+        SetTextColor(dc, RGB(255, 255, 255));
+        TextOutA(dc, IMGX + 6, IMGY + 6, aviso, (int)std::strlen(aviso));
+    } else {
+        cor = RGB(255, 165, 60);
+        origem = L.pos;
+    }
+    HPEN pen = CreatePen(PS_SOLID, 2, cor);
+    HGDIOBJ old = SelectObject(dc, pen);
+    tracaRaio(dc, cam, L, origem, dir, L.type == Light::LIGHT_POINT ? 12.0 : 60.0);
+    SetTextColor(dc, cor);
+    rotulo3D(dc, cam, origem, nome);
+    SelectObject(dc, old); DeleteObject(pen);
 }
 
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -1764,6 +2579,12 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             MoveToEx(dc, cx, cy - 8, NULL); LineTo(dc, cx, cy + 9);
             SelectObject(dc, old); DeleteObject(pen);
         }
+        if (hShowL && SendMessage(hShowL, BM_GETCHECK, 0, 0) == BST_CHECKED) {   // luzes desenhadas por cima da imagem
+            int sv = SaveDC(dc);
+            IntersectClipRect(dc, IMGX, IMGY, IMGX + IW, IMGY + IH);             // nao desenha fora da imagem
+            desenhaLuzes(dc, prepCamera());
+            RestoreDC(dc, sv);
+        }
         EndPaint(hwnd, &ps);
         return 0;
     }
@@ -1775,28 +2596,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             gSelObj = pickObject(gScene, cam, px, py, IW, IH);
             gHasPick = (gSelObj != nullptr);
             gPickX = px; gPickY = py;
+            SetFocus(hwnd);                                  // teclado (setas) volta a valer para a camera
             updateInfo();
             renderFrame(1);
         }
-        return 0;
-    }
-
-    case WM_HSCROLL: {                                       // sliders da camera
-        readSliders();
-        int code = LOWORD(wp);
-        // O slider manda VARIAS mensagens por mexida (ex.: THUMBPOSITION e depois ENDTRACK ao soltar).
-        // Durante o movimento: previa rapida; imagem completa so uma vez, no ENDTRACK (fim do movimento).
-        if (code == TB_ENDTRACK) {
-            KillTimer(hwnd, ID_TIMER_PREV);
-            KillTimer(hwnd, ID_TIMER_FULL);
-            renderFrame(1);
-        } else {
-            // Nao renderiza aqui: so agenda a previa. WM_TIMER tem prioridade baixa no Windows, entao
-            // se o slider mandou 20 mensagens seguidas, todas sao lidas antes e sai UMA previa so,
-            // ja com a posicao final (antes saiam 20 previas em fila e a janela "travava").
-            SetTimer(hwnd, ID_TIMER_PREV, 10, NULL);
-            SetTimer(hwnd, ID_TIMER_FULL, 250, NULL);   // garantia: se nao vier ENDTRACK (ex.: roda do mouse),
-        }                                               // a imagem completa sai 0,25 s depois da ultima mexida
         return 0;
     }
 
@@ -1811,11 +2614,35 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             loadPreset(id - ID_PRESET);
             renderFrame(1);
         } else if (id >= ID_MOVE && id < ID_MOVE + 6) {
-            if (gSelObj) {
+            double step = 0;
+            if (!getNum(hEdStepMove, step) || !(step > 0 && step < 1e6)) {
+                updateInfo("Passo de mover invalido:\ndigite um numero maior que 0.");
+            } else if (gSelObj) {
                 static const double dv[6][3] = {{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}};
                 int k = id - ID_MOVE;
-                gSelObj->apply(translation(Vec3(dv[k][0], dv[k][1], dv[k][2]) * 0.25));   // TRANSLACAO
+                gSelObj->apply(translation(Vec3(dv[k][0], dv[k][1], dv[k][2]) * step));   // TRANSLACAO (passo digitado)
+                syncLights();
                 gScene.updateBoxes();                    // objeto mudou de lugar: refaz as caixas da cena
+                gHasPick = false;
+                updateInfo();
+                renderFrame(1);
+            }
+        } else if (id >= ID_ROT && id < ID_ROT + 6) {
+            // ROTACAO do objeto selecionado: o passo digitado (graus) em torno de um eixo (X, Y ou Z do mundo) que passa
+            // pelo PONTO DE REFERENCIA escolhido (base, centro ou ponto digitado). Matriz = T(ref) * R * T(-ref).
+            Vec3 lo, hi;
+            double passo = 0;
+            if (!getNum(hEdStepRot, passo) || !(passo > 0 && passo < 1e6)) {
+                updateInfo("Passo de girar invalido:\ndigite um numero maior que 0.");
+            } else if (gSelObj && gSelObj->bounds(lo, hi)) {
+                int k = id - ID_ROT;                       // 0,1 = X- X+ | 2,3 = Y- Y+ | 4,5 = Z- Z+
+                double ang = (k % 2 == 0) ? -passo : passo;
+                Mat4 R = (k < 2) ? rotationX(ang) : (k < 4) ? rotationY(ang) : rotationZ(ang);
+                Vec3 ref;
+                if (!refPoint(lo, hi, ref)) return 0;
+                gSelObj->apply(around(R, ref));
+                syncLights();
+                gScene.updateBoxes();                      // objeto girou: refaz as caixas da cena
                 gHasPick = false;
                 updateInfo();
                 renderFrame(1);
@@ -1824,14 +2651,68 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             gSelObj = nullptr; gHasPick = false;
             updateInfo();
             renderFrame(1);
+        } else if (id == ID_APPLY) {
+            applyAdvanced();
+        } else if (id >= ID_PROJ && id < ID_PROJ + 3) {      // troca o tipo de projecao na hora
+            gCam.proj = (Projection)(id - ID_PROJ);
+            syncAdvanced();
+            renderFrame(1);
         } else if (id == ID_SAVE) {
             saveCurrent();
         } else if (id == ID_LOADOBJ) {
             loadObjFromDialog();
-        } else if (id >= ID_CHK && id < ID_CHK + 3) {
+        } else if (id >= ID_CHK && id < ID_CHK + 4) {
             int k = id - ID_CHK;
-            gScene.lights[k].enabled = (SendMessage(hChk[k], BM_GETCHECK, 0, 0) == BST_CHECKED);
+            bool on = (SendMessage(hChk[k], BM_GETCHECK, 0, 0) == BST_CHECKED);
+            if (k < 3) {
+                if (k < (int)gScene.lights.size()) gScene.lights[k].enabled = on;
+            } else if (!on && !gAmbOff) {                    // apaga a luz AMBIENTE (guarda o valor para religar)
+                gAmbSave = gScene.ambient; gScene.ambient = Vec3(0, 0, 0); gAmbOff = true;
+            } else if (on && gAmbOff) {
+                gScene.ambient = gAmbSave; gAmbOff = false;
+            }
             renderFrame(1);
+        } else if (id == ID_SHOWL) {
+            RECT r = {IMGX, IMGY, IMGX + IW, IMGY + IH};
+            InvalidateRect(hMain, &r, FALSE);
+        } else if (id >= ID_TAB && id < ID_TAB + 3) {
+            showPanel(id - ID_TAB);
+        } else if (id >= ID_OBJ && id < ID_OBJ + 6) {
+            objectAction(id - ID_OBJ);
+        } else if (id == ID_RESET) {
+            resetAll();
+        } else if (id == ID_MAT) {
+            materialAction(0);
+        } else if (id == ID_MAT + 1) {
+            materialAction(1);
+        } else if (id == ID_MAT + 3) {
+            if (HIWORD(wp) == CBN_SELCHANGE) {                    // escolheu um objeto pelo nome
+                int i = (int)SendMessage(hMatList, CB_GETCURSEL, 0, 0);
+                if (i >= 0 && (size_t)i < gScene.objects.size()) {
+                    gSelObj = gScene.objects[i].get(); gHasPick = false;
+                    updateInfo();
+                    renderFrame(1);
+                }
+            }
+        } else if (id == ID_MAT + 5) {                            // "em graus": libera combo + angulo, trava os 6 fatores
+            bool g = (SendMessage(hShDeg, BM_GETCHECK, 0, 0) == BST_CHECKED);
+            EnableWindow(hShCombo, g); EnableWindow(hShAng, g);
+            for (int k = 0; k < 6; k++) EnableWindow(hObjSh[k], !g);
+        } else if (id == ID_MAT + 4) {
+            gDestaque = (SendMessage(hMatDest, BM_GETCHECK, 0, 0) == BST_CHECKED);
+            renderFrame(1);
+        } else if (id == ID_LCOMBO) {
+            if (HIWORD(wp) == CBN_SELCHANGE) {
+                fillLightPanel();
+                RECT r = {IMGX, IMGY, IMGX + IW, IMGY + IH};      // a reta acompanha a luz escolhida
+                InvalidateRect(hMain, &r, FALSE);
+            }
+        } else if (id == ID_LAPPLY) {
+            lightAction(0);
+        } else if (id == ID_LHALF) {
+            lightAction(1);
+        } else if (id == ID_LDBL) {
+            lightAction(2);
         }
         return 0;
     }
@@ -1875,7 +2756,10 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
     wc.lpszClassName = "RayCasterFarol";
     RegisterClassA(&wc);
 
-    RECT rc = {0, 0, 800, 520};
+    int altura = 728;                                          // o painel Objeto ficou maior (material no fim)
+    int telaH = GetSystemMetrics(SM_CYSCREEN);
+    if (telaH - 110 < altura) altura = (telaH - 110 > 540) ? telaH - 110 : 540;   // telas baixas: nao passa da tela
+    RECT rc = {0, 0, 1100, altura};      // 800 + 300: a 2a coluna e a camera avancada; 540: o quadro de info no alto cresceu
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     AdjustWindowRect(&rc, style, FALSE);
     hMain = CreateWindowExA(0, "RayCasterFarol", "Ray Caster - Farol na praia (clique na imagem para fazer o PICK)",
@@ -1899,6 +2783,28 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
 
     MSG m;
     while (GetMessageA(&m, NULL, 0, 0) > 0) {
+        // Camera pelo teclado, so quando o foco NAO esta num campo de texto / lista
+        if (m.message == WM_KEYDOWN) {
+            char cls[16] = {0};
+            GetClassNameA(GetFocus(), cls, sizeof(cls));
+            bool typing = (lstrcmpiA(cls, "Edit") == 0 || lstrcmpiA(cls, "ComboBox") == 0);
+            if (!typing && navCamera(m.wParam)) continue;
+        }
+        // Nos campos da camera avancada: ENTER aplica, TAB / SHIFT+TAB pula de campo
+        if (m.message == WM_KEYDOWN && (m.wParam == VK_RETURN || m.wParam == VK_TAB)) {
+            int idx = -1;
+            for (int i = 0; i < nAdv; i++) if (m.hwnd == hAdv[i]) idx = i;
+            if (idx >= 0) {
+                if (m.wParam == VK_RETURN) {
+                    applyAdvanced();
+                } else {
+                    int nx = (idx + ((GetKeyState(VK_SHIFT) & 0x8000) ? nAdv - 1 : 1)) % nAdv;
+                    SetFocus(hAdv[nx]);
+                    SendMessage(hAdv[nx], EM_SETSEL, 0, -1);
+                }
+                continue;
+            }
+        }
         TranslateMessage(&m);
         DispatchMessageA(&m);
     }
