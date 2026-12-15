@@ -32,6 +32,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include <map>
 
 const double INF = std::numeric_limits<double>::infinity();
 const double EPS = 1e-4;
@@ -1213,7 +1214,7 @@ static void buildScene(Scene& scene) {
     //   Ele passa também por baixo da areia, para não sobrar fresta entre os dois.
     //   kr = 0.55 -> reflete o farol, o lampião, o barco e o brilho das luzes.
     Material agua {{0.02, 0.05, 0.10}, {0.05, 0.16, 0.28}, {0.90, 0.90, 0.90}, 120};
-    agua.kr = 0.55;
+    agua.kr = 0.60;
     scene.add(new Plane("mar", {0, 0.44, 0}, {0, 1, 0}, {0.5, 0.34, 0.5}, {9.5, 0.54, 9.5}, agua));
 
     // farol: cilindro (com listras) + varanda + lâmpada (esfera) + telhado (cone)
@@ -1484,13 +1485,28 @@ static Camera gCam;
 static double gCx = 0, gCy = 0, gHalf = 2.6;   // centro e meio-tamanho da janela da camera
 static std::vector<uint32_t> gPixels(IW * IH);
 static BITMAPINFO gBmi;
-static HWND hMain, hInfo, hSlider[7], hValue[7], hChk[3];
+static HWND hMain, hInfo, hChk[3];
 static Object* gSelObj = nullptr;
 static bool gHasPick = false;
 static int gPickX = 0, gPickY = 0;
 
 enum { ID_INFO = 50, ID_SLIDER = 100, ID_PRESET = 200, ID_MOVE = 300, ID_CLEAR = 310,
-       ID_SAVE = 320, ID_CHK = 330, ID_LOADOBJ = 340, ID_TIMER_FULL = 400, ID_TIMER_PREV = 401 };
+       ID_SAVE = 320, ID_CHK = 330, ID_LOADOBJ = 340, ID_APPLY = 350, ID_PROJ = 360, ID_ROT = 370, ID_STEP = 380,
+       ID_OBJ = 600, ID_RESET = 650, ID_TAB = 620, ID_LCOMBO = 630, ID_LAPPLY = 631, ID_LHALF = 632, ID_LDBL = 633,
+       ID_TIMER_FULL = 400, ID_TIMER_PREV = 401, ID_EDIT = 500 };
+
+// ---- Camera avancada: campos de texto (Eye, At, Up, d, janela, projecao, obliqua) ----
+static HWND hEdEye[3], hEdAt[3], hEdUp[3], hEdD, hEdWin[4], hRad[3], hEdObAng, hEdObSc;
+static HWND hEdStepMove, hEdStepRot;
+// Paineis da coluna direita (Camera / Objeto / Luzes): cada controle criado entra em gPanel[k]
+static std::vector<HWND> gAll, gPanel[3];
+static HWND hTab[3];
+static HWND hObjPos[3], hObjCol[3], hObjSc[3], hObjAx[3], hObjPiv[3], hObjAng, hObjSh[6], hMirP[3], hMirN[3];
+static HWND hLCombo, hLPos[3], hLDir[3], hLCol[3];
+static void fillObjPanel();
+static void fillLightPanel();      // passo dos botoes de mover (unidades) e de girar (graus)
+static HWND hAdv[16];                       // todos os campos de texto, na ordem do TAB
+static int nAdv = 0;
 
 // Camera pronta para uso (evita casos que dariam divisao por zero)
 static Camera prepCamera() {
@@ -1595,55 +1611,291 @@ static void updateInfo(const char* extra = nullptr) {
                      gSelObj->name.c_str(), ctr.x, ctr.y, ctr.z, ok ? "OK" : "FORA!");
     }
     SetWindowTextA(hInfo, b);
+    if (!extra) fillObjPanel();
 }
 
-static void applyWindow() {
-    gCam.xmin = gCx - gHalf; gCam.xmax = gCx + gHalf;
-    gCam.ymin = gCy - gHalf; gCam.ymax = gCy + gHalf;
+// ------------------------------------------------------------
+// CAMERA AVANCADA (requisitos 2.1 e 2.2): Eye, At, Up, distancia focal d, os 4 limites
+// da janela (xmin, xmax, ymin, ymax), tipo de projecao e parametros da obliqua.
+// Os campos de texto mostram sempre a camera atual; "Aplicar" (ou Enter) le os campos.
+// ------------------------------------------------------------
+static void syncAdvanced();
+
+static void setNum(HWND h, double v) {
+    char b[48];
+    std::sprintf(b, "%g", v);
+    SetWindowTextA(h, b);
 }
 
-static void updateValueLabels() {
-    char b[32];
-    for (int k = 0; k < 7; k++) {
-        int v = (int)SendMessage(hSlider[k], TBM_GETPOS, 0, 0);
-        std::sprintf(b, "%.1f", v / 10.0);
-        SetWindowTextA(hValue[k], b);
+// Le um numero de um campo de texto (aceita 2.5 e 2,5). Devolve false se nao for um numero.
+static bool getNum(HWND h, double& out) {
+    char b[64];
+    GetWindowTextA(h, b, sizeof(b));
+    for (char* p = b; *p; p++) if (*p == ',') *p = '.';
+    char* end = nullptr;
+    out = std::strtod(b, &end);
+    if (end == b) return false;
+    while (*end == ' ') end++;
+    return *end == 0;
+}
+
+// Camera -> campos de texto
+static void syncAdvanced() {
+    for (int k = 0; k < 3; k++) {
+        setNum(hEdEye[k], k == 0 ? gCam.eye.x : k == 1 ? gCam.eye.y : gCam.eye.z);
+        setNum(hEdAt[k],  k == 0 ? gCam.at.x  : k == 1 ? gCam.at.y  : gCam.at.z);
+        setNum(hEdUp[k],  k == 0 ? gCam.up.x  : k == 1 ? gCam.up.y  : gCam.up.z);
+    }
+    setNum(hEdD, gCam.d);
+    setNum(hEdWin[0], gCam.xmin); setNum(hEdWin[1], gCam.xmax);
+    setNum(hEdWin[2], gCam.ymin); setNum(hEdWin[3], gCam.ymax);
+    setNum(hEdObAng, gCam.obliqueAngle);
+    setNum(hEdObSc, gCam.obliqueScale);
+    for (int k = 0; k < 3; k++)
+        SendMessage(hRad[k], BM_SETCHECK, (int)gCam.proj == k ? BST_CHECKED : BST_UNCHECKED, 0);
+}
+
+// Campos de texto -> camera (so muda se TODOS os valores forem validos)
+static void applyAdvanced() {
+    double e[3], a[3], u[3], d, w[4], ang, sc;
+    bool ok = true;
+    for (int k = 0; k < 3; k++) ok = getNum(hEdEye[k], e[k]) && getNum(hEdAt[k], a[k]) && getNum(hEdUp[k], u[k]) && ok;
+    for (int k = 0; k < 4; k++) ok = getNum(hEdWin[k], w[k]) && ok;
+    ok = getNum(hEdD, d) && getNum(hEdObAng, ang) && getNum(hEdObSc, sc) && ok;
+    if (!ok) { updateInfo("Valor invalido nos campos da\ncamera. Use numeros (ex.: 2.5)."); return; }
+
+    Vec3 eye(e[0], e[1], e[2]), at(a[0], a[1], a[2]), up(u[0], u[1], u[2]);
+    if (length(eye - at) < 1e-6) { updateInfo("Eye e At nao podem ser iguais."); return; }
+    if (length(up) < 1e-9)       { updateInfo("Up nao pode ser (0, 0, 0)."); return; }
+    if (!(d > 0))                { updateInfo("A distancia focal d deve ser > 0."); return; }
+    if (!(w[0] < w[1]) || !(w[2] < w[3])) { updateInfo("A janela precisa de xmin < xmax\ne ymin < ymax."); return; }
+
+    gCam.eye = eye; gCam.at = at; gCam.up = up; gCam.d = d;
+    gCam.xmin = w[0]; gCam.xmax = w[1]; gCam.ymin = w[2]; gCam.ymax = w[3];
+    gCam.obliqueAngle = ang; gCam.obliqueScale = sc;
+    gCx = (gCam.xmin + gCam.xmax) / 2; gCy = (gCam.ymin + gCam.ymax) / 2;
+    gHalf = (gCam.xmax - gCam.xmin) / 2;
+    syncAdvanced();                     // reescreve os campos com a camera aplicada
+    updateInfo("Camera aplicada.");
+    renderFrame(1);
+}
+
+
+// ------------------------------------------------------------
+// PAINEL OBJETO: posicao, cor e transformacoes do objeto selecionado (pick), tudo digitado.
+// Cada acao e UMA matriz 4x4 aplicada por cima das anteriores (Object::apply):
+//   Ir para = T(destino - centro) | Escala = T(c) S T(-c) | Eixo = T(c) Rquat T(-c)
+//   Cisalhamento = T(c) H T(-c)   | Espelho = reflexao pelo plano (ponto, normal)
+// ------------------------------------------------------------
+// RESETAR TUDO: refaz a cena do zero (buildScene), volta a camera e as luzes ao inicio e solta a selecao.
+// Objetos carregados com "Carregar .obj..." tambem somem, porque a cena inteira e reconstruida.
+static void resetAll() {
+    if (MessageBoxA(hMain, "Resetar o projeto inteiro (objetos, cores, luzes e camera)?", "Resetar tudo",
+                    MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+    gSelObj = nullptr; gSelected = nullptr; gHasPick = false;
+    gScene = Scene();                    // cena vazia (solta os objetos antigos)
+    buildScene(gScene);                  // mesma construcao do inicio do programa
+    for (int k = 0; k < 3; k++) SendMessage(hChk[k], BM_SETCHECK, BST_CHECKED, 0);
+    gCam = Camera();                     // camera padrao
+    gCx = (gCam.xmin + gCam.xmax) / 2; gCy = (gCam.ymin + gCam.ymax) / 2;
+    gHalf = (gCam.xmax - gCam.xmin) / 2;
+    syncAdvanced();
+    fillLightPanel();
+    updateInfo();
+    renderFrame(1);
+}
+
+static bool getVec(HWND* h, int n, double* v) {
+    for (int k = 0; k < n; k++) if (!getNum(h[k], v[k])) return false;
+    return true;
+}
+static void setVec(HWND* h, int n, const double* v) { for (int k = 0; k < n; k++) setNum(h[k], v[k]); }
+
+static void fillObjPanel() {
+    if (!gSelObj || !hObjPos[0]) return;
+    Vec3 lo, hi;
+    if (gSelObj->bounds(lo, hi)) {
+        Vec3 c = (lo + hi) * 0.5;
+        double v[3] = {c.x, c.y, c.z};
+        setVec(hObjPos, 3, v);
+    }
+    const Vec3& d = gSelObj->mat.kd;
+    double w[3] = {d.x, d.y, d.z};
+    setVec(hObjCol, 3, w);
+}
+
+static void objectAction(int k) {
+    if (!gSelObj) { updateInfo("Selecione um objeto: clique nele\nna imagem (pick)."); return; }
+    Vec3 lo, hi;
+    if (!gSelObj->bounds(lo, hi)) { updateInfo("Este objeto nao tem caixa:\ncentro indefinido."); return; }
+    Vec3 c = (lo + hi) * 0.5;
+    double v[6], w[3];
+    const char* bad = "Valores invalidos:\ndigite apenas numeros.";
+    switch (k) {
+    case 0:                                                    // IR PARA: leva o centro ate (x, y, z)
+        if (!getVec(hObjPos, 3, v)) { updateInfo(bad); return; }
+        gSelObj->apply(translation(Vec3(v[0] - c.x, v[1] - c.y, v[2] - c.z)));
+        break;
+    case 1: {                                                  // COR (kd = cor; ka = 40% dela; tira a textura)
+        if (!getVec(hObjCol, 3, v) || v[0] < 0 || v[1] < 0 || v[2] < 0 || v[0] > 1 || v[1] > 1 || v[2] > 1) {
+            updateInfo("Cor invalida: R, G e B entre 0 e 1."); return;
+        }
+        Material& m = gSelObj->mat;
+        m.kd = Vec3(v[0], v[1], v[2]); m.ka = m.kd * 0.4; m.tex = nullptr;
+        break;
+    }
+    case 2:                                                    // ESCALA em torno do centro
+        if (!getVec(hObjSc, 3, v)) { updateInfo(bad); return; }
+        if (v[0] == 0 || v[1] == 0 || v[2] == 0) { updateInfo("Escala nao pode ser 0."); return; }
+        gSelObj->apply(around(scaling(Vec3(v[0], v[1], v[2])), c));
+        break;
+    case 3: {                                                  // ROTACAO por EIXO ARBITRARIO (quaternio)
+        double ang;
+        if (!getVec(hObjAx, 3, v) || !getNum(hObjAng, ang)) { updateInfo(bad); return; }
+        Vec3 ax(v[0], v[1], v[2]);
+        if (length(ax) < 1e-9) { updateInfo("O eixo nao pode ser (0,0,0)."); return; }
+        // PONTO DO EIXO (a "dobradica"): campos vazios = centro do objeto (gira no lugar);
+        //   preenchidos = o eixo passa por esse ponto e o objeto varre o espaco em volta dele.
+        Vec3 pivo = c;
+        char tb[3][64]; bool vazio = true;
+        for (int k = 0; k < 3; k++) { GetWindowTextA(hObjPiv[k], tb[k], sizeof(tb[k])); if (tb[k][0]) vazio = false; }
+        if (!vazio) {
+            double pv[3];
+            if (!getVec(hObjPiv, 3, pv)) { updateInfo("Ponto do eixo invalido:\ndigite 3 numeros (ou deixe vazio)."); return; }
+            pivo = Vec3(pv[0], pv[1], pv[2]);
+        }
+        gSelObj->apply(around(Quat::fromAxisAngle(normalize(ax), ang).toMatrix(), pivo));
+        break;
+    }
+    case 4:                                                    // CISALHAMENTO em torno do centro
+        if (!getVec(hObjSh, 6, v)) { updateInfo(bad); return; }
+        gSelObj->apply(around(shearing(v[0], v[1], v[2], v[3], v[4], v[5]), c));
+        break;
+    default: {                                                 // ESPELHO pelo plano (ponto, normal)
+        if (!getVec(hMirP, 3, v) || !getVec(hMirN, 3, w)) { updateInfo(bad); return; }
+        Vec3 n(w[0], w[1], w[2]);
+        if (length(n) < 1e-9) { updateInfo("A normal do plano nao pode ser 0."); return; }
+        gSelObj->apply(mirrorPlane(Vec3(v[0], v[1], v[2]), normalize(n)));
+        break;
+    }
+    }
+    gScene.updateBoxes();
+    gHasPick = false;
+    updateInfo();
+    renderFrame(1);
+}
+
+// ------------------------------------------------------------
+// PAINEL LUZES: ambiente, direcional (lua), pontual (farol) e spot (lampiao).
+// Cor = intensidade (R G B); posicao / direcao conforme o tipo.
+// ------------------------------------------------------------
+static void fillLightPanel() {
+    int s = (int)SendMessage(hLCombo, CB_GETCURSEL, 0, 0);
+    if (s < 0) s = 0;
+    double z[3] = {0, 0, 0};
+    setVec(hLPos, 3, z); setVec(hLDir, 3, z);
+    if (s == 0) {
+        double c[3] = {gScene.ambient.x, gScene.ambient.y, gScene.ambient.z};
+        setVec(hLCol, 3, c);
+    } else if ((size_t)(s - 1) < gScene.lights.size()) {
+        const Light& L = gScene.lights[s - 1];
+        double p[3] = {L.pos.x, L.pos.y, L.pos.z}, d[3] = {L.dir.x, L.dir.y, L.dir.z}, c[3] = {L.color.x, L.color.y, L.color.z};
+        if (L.type != Light::LIGHT_DIRECTIONAL) setVec(hLPos, 3, p);
+        if (L.type != Light::LIGHT_POINT) setVec(hLDir, 3, d);
+        setVec(hLCol, 3, c);
     }
 }
 
-static void readSliders() {
-    int v[7];
-    for (int k = 0; k < 7; k++) v[k] = (int)SendMessage(hSlider[k], TBM_GETPOS, 0, 0);
-    gCam.eye = Vec3(v[0] / 10.0, v[1] / 10.0, v[2] / 10.0);
-    gCam.at  = Vec3(v[3] / 10.0, v[4] / 10.0, v[5] / 10.0);
-    gHalf = v[6] / 10.0;
-    applyWindow();
-    updateValueLabels();
+static void lightAction(int what) {                           // 0 = aplicar, 1 = intensidade x0.5, 2 = x2
+    int s = (int)SendMessage(hLCombo, CB_GETCURSEL, 0, 0);
+    if (s < 0) s = 0;
+    double col[3];
+    if (!getVec(hLCol, 3, col) || col[0] < 0 || col[1] < 0 || col[2] < 0) {
+        updateInfo("Cor/intensidade da luz invalida:\n3 numeros maiores ou iguais a 0."); return;
+    }
+    double f = (what == 1) ? 0.5 : (what == 2) ? 2.0 : 1.0;
+    Vec3 color(col[0] * f, col[1] * f, col[2] * f);
+    if (s == 0) {
+        gScene.ambient = color;
+    } else if ((size_t)(s - 1) < gScene.lights.size()) {
+        Light& L = gScene.lights[s - 1];
+        double p[3], d[3];
+        if (L.type != Light::LIGHT_DIRECTIONAL) {
+            if (!getVec(hLPos, 3, p)) { updateInfo("Posicao invalida: digite 3 numeros."); return; }
+            L.pos = Vec3(p[0], p[1], p[2]);
+        }
+        if (L.type != Light::LIGHT_POINT) {
+            if (!getVec(hLDir, 3, d) || length(Vec3(d[0], d[1], d[2])) < 1e-9) {
+                updateInfo("Direcao invalida: 3 numeros, nao todos 0."); return;
+            }
+            L.dir = normalize(Vec3(d[0], d[1], d[2]));
+        }
+        L.color = color;
+    }
+    fillLightPanel();
+    updateInfo("Luz alterada.");
+    renderFrame(1);
 }
 
-static int toSlider(double v) { int r = (int)(v * 10.0 + 0.5); return r < 0 ? 0 : r; }
+static void showPanel(int k) {
+    for (int p = 0; p < 3; p++)
+        for (HWND h : gPanel[p]) ShowWindow(h, p == k ? SW_SHOW : SW_HIDE);
+    if (k == 1) fillObjPanel();
+    if (k == 2) fillLightPanel();
+}
 
-static void syncSliders() {
-    SendMessage(hSlider[0], TBM_SETPOS, TRUE, toSlider(gCam.eye.x));
-    SendMessage(hSlider[1], TBM_SETPOS, TRUE, toSlider(gCam.eye.y));
-    SendMessage(hSlider[2], TBM_SETPOS, TRUE, toSlider(gCam.eye.z));
-    SendMessage(hSlider[3], TBM_SETPOS, TRUE, toSlider(gCam.at.x));
-    SendMessage(hSlider[4], TBM_SETPOS, TRUE, toSlider(gCam.at.y));
-    SendMessage(hSlider[5], TBM_SETPOS, TRUE, toSlider(gCam.at.z));
-    SendMessage(hSlider[6], TBM_SETPOS, TRUE, toSlider(gHalf));
-    updateValueLabels();
+// ------------------------------------------------------------
+// CAMERA PELO TECLADO (fluida): segurar a tecla repete; cada passo mostra uma previa rapida
+// (renderFrame(2)) e a imagem completa sai 0,25 s depois da ultima tecla.
+//   setas: andar (frente/tras/lados) | PgUp/PgDn: subir/descer | A/D: girar | W/S: olhar cima/baixo
+// ------------------------------------------------------------
+static Vec3 rotAround(Vec3 v, Vec3 axis, double deg) {        // formula de Rodrigues
+    double a = deg * PI / 180, c = std::cos(a), s = std::sin(a);
+    return v * c + cross(axis, v) * s + axis * (dot(axis, v) * (1 - c));
+}
+
+static bool navCamera(WPARAM key) {
+    Vec3 f = normalize(gCam.at - gCam.eye), up = normalize(gCam.up), r = normalize(cross(f, up));
+    double dist = length(gCam.at - gCam.eye), mv = 0.4, ang = 4.0;
+    Vec3 d(0, 0, 0);
+    switch (key) {
+    case VK_UP:    d = f * mv; break;
+    case VK_DOWN:  d = f * (-mv); break;
+    case VK_RIGHT: d = r * mv; break;
+    case VK_LEFT:  d = r * (-mv); break;
+    case VK_PRIOR: d = up * mv; break;
+    case VK_NEXT:  d = up * (-mv); break;
+    case 'A': case 'D': {
+        Vec3 nf = rotAround(f, up, key == 'A' ? ang : -ang);
+        gCam.at = gCam.eye + nf * dist;
+        break;
+    }
+    case 'W': case 'S': {
+        Vec3 nf = rotAround(f, r, key == 'W' ? ang : -ang);
+        if (std::fabs(dot(nf, up)) > 0.98) return true;        // nao deixa virar de cabeca para baixo
+        gCam.at = gCam.eye + nf * dist;
+        break;
+    }
+    default: return false;
+    }
+    gCam.eye += d; gCam.at += d;
+    syncAdvanced();
+    renderFrame(2);
+    SetTimer(hMain, ID_TIMER_FULL, 250, NULL);
+    return true;
 }
 
 static void loadPreset(int id) {
     gCam = makePreset(id);
     gCx = (gCam.xmin + gCam.xmax) / 2; gCy = (gCam.ymin + gCam.ymax) / 2;
     gHalf = (gCam.xmax - gCam.xmin) / 2;
-    syncSliders();
+    syncAdvanced();
 }
 
 static HWND mk(const char* cls, const char* txt, DWORD style, int x, int y, int w, int h, int id) {
     HWND c = CreateWindowExA(0, cls, txt, WS_CHILD | WS_VISIBLE | style, x, y, w, h, hMain,
                              (HMENU)(INT_PTR)id, GetModuleHandle(NULL), NULL);
+    gAll.push_back(c);
     return c;
 }
 
@@ -1661,29 +1913,138 @@ static void createControls() {
     for (int k = 0; k < 6; k++) mk("BUTTON", mv[k], BS_PUSHBUTTON, x0 + k * 38, 78, 34, 24, ID_MOVE + k);
     mk("BUTTON", "Limpar", BS_PUSHBUTTON, x0 + 232, 78, 48, 24, ID_CLEAR);
 
-    mk("STATIC", "Camera (arraste os controles):", 0, x0, 110, pw, 16, 0);
-    const char* names[7] = {"Eye X", "Eye Y", "Eye Z", "At X", "At Y", "At Z", "Janela"};
-    for (int k = 0; k < 7; k++) {
-        int y = 128 + k * 24;
-        mk("STATIC", names[k], SS_LEFT, x0, y + 3, 50, 16, 0);
-        hSlider[k] = mk("msctls_trackbar32", "", TBS_HORZ | TBS_NOTICKS, x0 + 50, y, 170, 22, ID_SLIDER + k);
-        if (k < 6) SendMessage(hSlider[k], TBM_SETRANGE, TRUE, MAKELONG(0, 250));
-        else       SendMessage(hSlider[k], TBM_SETRANGE, TRUE, MAKELONG(5, 90));   // meio-tamanho da janela: 0.5 a 9.0
-        hValue[k] = mk("STATIC", "", SS_LEFT, x0 + 226, y + 3, 50, 16, 0);
-    }
+    mk("STATIC", "Girar o objeto selecionado:", 0, x0, 108, pw, 16, 0);
+    const char* rt[6] = {"Rx-", "Rx+", "Ry-", "Ry+", "Rz-", "Rz+"};
+    for (int k = 0; k < 6; k++) mk("BUTTON", rt[k], BS_PUSHBUTTON, x0 + k * 38, 126, 34, 24, ID_ROT + k);
 
-    mk("STATIC", "Visoes prontas:", 0, x0, 300, pw, 16, 0);
+    // Passos dos botoes acima: voce escolhe quanto o objeto anda (unidades do MUNDO) e quanto gira (graus)
+    mk("STATIC", "Mover (unid.):", SS_LEFT, x0, 160, 72, 16, 0);
+    hEdStepMove = mk("EDIT", "0.25", WS_BORDER | ES_AUTOHSCROLL, x0 + 74, 157, 46, 20, ID_STEP);
+    mk("STATIC", "Girar (graus):", SS_LEFT, x0 + 140, 160, 76, 16, 0);
+    hEdStepRot = mk("EDIT", "15", WS_BORDER | ES_AUTOHSCROLL, x0 + 218, 157, 46, 20, ID_STEP + 1);
+
+    mk("STATIC", "Visoes prontas:", 0, x0, 196, pw, 16, 0);
     for (int k = 0; k < 8; k++)
-        mk("BUTTON", presetNames[k], BS_PUSHBUTTON, x0 + (k % 2) * 142, 318 + (k / 2) * 28, 138, 24, ID_PRESET + k);
+        mk("BUTTON", presetNames[k], BS_PUSHBUTTON, x0 + (k % 2) * 142, 214 + (k / 2) * 28, 138, 24, ID_PRESET + k);
 
-    mk("STATIC", "Luzes:", 0, x0, 436, pw, 16, 0);
+    mk("STATIC", "Luzes:", 0, x0, 336, pw, 16, 0);
     const char* ln[3] = {"Lua", "Farol", "Lampiao"};
     for (int k = 0; k < 3; k++) {
-        hChk[k] = mk("BUTTON", ln[k], BS_AUTOCHECKBOX, x0 + k * 92, 454, 88, 20, ID_CHK + k);
+        hChk[k] = mk("BUTTON", ln[k], BS_AUTOCHECKBOX, x0 + k * 92, 354, 88, 20, ID_CHK + k);
         SendMessage(hChk[k], BM_SETCHECK, BST_CHECKED, 0);
     }
-    mk("BUTTON", "Salvar imagem", BS_PUSHBUTTON, x0, 484, 136, 26, ID_SAVE);
-    mk("BUTTON", "Carregar .obj...", BS_PUSHBUTTON, x0 + 142, 484, 138, 26, ID_LOADOBJ);
+    mk("BUTTON", "Salvar imagem", BS_PUSHBUTTON, x0, 388, 136, 26, ID_SAVE);
+    mk("BUTTON", "Carregar .obj...", BS_PUSHBUTTON, x0 + 142, 388, 138, 26, ID_LOADOBJ);
+
+    // ---- 2a coluna: CAMERA AVANCADA (campos de texto) ----
+    //   Digite os valores, use TAB para pular de campo e ENTER (ou o botao Aplicar) para gerar a imagem.
+    // Abas do painel da direita
+    mk("BUTTON", "Resetar tudo (cena, luzes e camera)", BS_PUSHBUTTON, x0, 476, pw, 26, ID_RESET);
+    mk("STATIC", "Painel da direita (editar):", 0, x0, 424, pw, 16, 0);
+    const char* tn[3] = {"Camera", "Objeto", "Luzes"};
+    for (int k = 0; k < 3; k++)
+        hTab[k] = mk("BUTTON", tn[k], BS_AUTORADIOBUTTON | BS_PUSHLIKE | (k == 0 ? WS_GROUP : 0), x0 + k * 94, 442, 90, 26, ID_TAB + k);
+    SendMessage(hTab[0], BM_SETCHECK, BST_CHECKED, 0);
+
+    const int x1 = 810;
+    size_t s0 = gAll.size();
+    auto edit = [&](int x, int y, int w) {
+        HWND h = mk("EDIT", "", WS_BORDER | ES_AUTOHSCROLL, x, y, w, 20, ID_EDIT + nAdv);
+        hAdv[nAdv++] = h;
+        return h;
+    };
+    mk("STATIC", "Camera avancada (digite os valores, TAB para\navancar, ENTER ou Aplicar para gerar):", 0, x1, 5, 280, 32, 0);
+
+    mk("STATIC", "Eye", SS_LEFT, x1, 45, 34, 16, 0);
+    for (int k = 0; k < 3; k++) hEdEye[k] = edit(x1 + 40 + k * 80, 42, 72);
+    mk("STATIC", "At", SS_LEFT, x1, 73, 34, 16, 0);
+    for (int k = 0; k < 3; k++) hEdAt[k] = edit(x1 + 40 + k * 80, 70, 72);
+    mk("STATIC", "Up", SS_LEFT, x1, 101, 34, 16, 0);
+    for (int k = 0; k < 3; k++) hEdUp[k] = edit(x1 + 40 + k * 80, 98, 72);
+
+    mk("STATIC", "d", SS_LEFT, x1, 129, 34, 16, 0);
+    hEdD = edit(x1 + 40, 126, 72);
+    mk("STATIC", "(so vale na perspectiva)", SS_LEFT, x1 + 118, 129, 170, 16, 0);
+
+    mk("STATIC", "Janela (coordenadas de camera):", 0, x1, 157, 280, 16, 0);
+    mk("STATIC", "xmin", SS_LEFT, x1, 179, 34, 16, 0);  hEdWin[0] = edit(x1 + 40, 176, 72);
+    mk("STATIC", "xmax", SS_LEFT, x1 + 130, 179, 34, 16, 0);  hEdWin[1] = edit(x1 + 170, 176, 72);
+    mk("STATIC", "ymin", SS_LEFT, x1, 207, 34, 16, 0);  hEdWin[2] = edit(x1 + 40, 204, 72);
+    mk("STATIC", "ymax", SS_LEFT, x1 + 130, 207, 34, 16, 0);  hEdWin[3] = edit(x1 + 170, 204, 72);
+
+    mk("STATIC", "Projecao:", 0, x1, 237, 280, 16, 0);
+    const char* pn[3] = {"Perspectiva", "Ortografica", "Obliqua"};
+    for (int k = 0; k < 3; k++)
+        hRad[k] = mk("BUTTON", pn[k], BS_AUTORADIOBUTTON | (k == 0 ? WS_GROUP : 0), x1 + k * 94, 255, 92, 20, ID_PROJ + k);
+
+    mk("STATIC", "Obliqua:  angulo (graus)", SS_LEFT, x1, 287, 130, 16, 0);
+    hEdObAng = edit(x1 + 135, 284, 60);
+    mk("STATIC", "escala", SS_LEFT, x1, 315, 130, 16, 0);
+    hEdObSc = edit(x1 + 135, 312, 60);
+    mk("STATIC", "(escala 0.5 = cabinet, 1.0 = cavalier)", SS_LEFT, x1, 337, 280, 16, 0);
+
+    mk("BUTTON", "Aplicar", BS_PUSHBUTTON, x1, 365, 136, 28, ID_APPLY);
+    mk("STATIC", "Teclado (clique na imagem antes):\nsetas = andar | PgUp/PgDn = subir/descer\nA/D = girar | W/S = olhar p/ cima/baixo", 0, x1, 410, 280, 64, 0);
+
+    gPanel[0].assign(gAll.begin() + s0, gAll.end());
+
+    auto Lb = [&](const char* t, int x, int y, int w) { mk("STATIC", t, SS_LEFT, x, y, w, 16, 0); };
+    auto Ed = [&](int x, int y, int w, const char* t) { return mk("EDIT", t, WS_BORDER | ES_AUTOHSCROLL, x, y, w, 20, 0); };
+    auto Bt = [&](const char* t, int x, int y, int w, int id) { mk("BUTTON", t, BS_PUSHBUTTON, x, y, w, 22, id); };
+
+    // ---- Painel OBJETO ----
+    size_t s1 = gAll.size();
+    Lb("OBJETO selecionado (clique nele na imagem):", x1, 5, 290);
+    Lb("Posicao do centro (x y z):", x1, 30, 200);
+    for (int k = 0; k < 3; k++) hObjPos[k] = Ed(x1 + k * 66, 48, 62, "");
+    Bt("Ir para", x1 + 204, 47, 80, ID_OBJ + 0);
+    Lb("Cor (R G B, de 0 a 1):", x1, 78, 200);
+    for (int k = 0; k < 3; k++) hObjCol[k] = Ed(x1 + k * 66, 96, 62, "");
+    Bt("Aplicar cor", x1 + 204, 95, 80, ID_OBJ + 1);
+    Lb("Escala (sx sy sz):", x1, 126, 200);
+    for (int k = 0; k < 3; k++) hObjSc[k] = Ed(x1 + k * 66, 144, 62, "1");
+    Bt("Escalar", x1 + 204, 143, 80, ID_OBJ + 2);
+    Lb("Girar em torno de um eixo (ex ey ez):", x1, 174, 290);
+    const char* ax0[3] = {"0", "1", "0"};
+    for (int k = 0; k < 3; k++) hObjAx[k] = Ed(x1 + k * 66, 192, 62, ax0[k]);
+    Lb("angulo (graus):", x1, 224, 90);
+    hObjAng = Ed(x1 + 95, 221, 62, "30");
+    Bt("Girar", x1 + 204, 221, 80, ID_OBJ + 3);
+    Lb("Ponto do eixo (px py pz; vazio = centro):", x1, 248, 290);
+    for (int k = 0; k < 3; k++) hObjPiv[k] = Ed(x1 + k * 66, 266, 62, "");
+    Lb("Cisalhamento (xy xz yx yz zx zy):", x1, 296, 290);
+    for (int k = 0; k < 3; k++) hObjSh[k] = Ed(x1 + k * 66, 314, 62, "0");
+    for (int k = 0; k < 3; k++) hObjSh[3 + k] = Ed(x1 + k * 66, 340, 62, "0");
+    Bt("Cisalhar", x1 + 204, 339, 80, ID_OBJ + 4);
+    Lb("Espelho: ponto do plano (px py pz):", x1, 370, 290);
+    const char* mp0[3] = {"5", "0.5", "5"}, *mn0[3] = {"1", "0", "0"};
+    for (int k = 0; k < 3; k++) hMirP[k] = Ed(x1 + k * 66, 388, 62, mp0[k]);
+    Lb("normal do plano (nx ny nz):", x1, 416, 290);
+    for (int k = 0; k < 3; k++) hMirN[k] = Ed(x1 + k * 66, 434, 62, mn0[k]);
+    Bt("Espelhar", x1 + 204, 433, 80, ID_OBJ + 5);
+    Lb("Escala e cisalhamento: em torno do centro.", x1, 468, 290);
+    Lb("As transformacoes se acumulam; para voltar, use Resetar tudo.", x1, 486, 290);
+    gPanel[1].assign(gAll.begin() + s1, gAll.end());
+
+    // ---- Painel LUZES ----
+    size_t s2 = gAll.size();
+    Lb("LUZES (escolha a luz e edite):", x1, 5, 290);
+    hLCombo = mk("COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL, x1, 24, 200, 140, ID_LCOMBO);
+    const char* ln2[4] = {"Ambiente", "Lua (direcional)", "Farol (pontual)", "Lampiao (spot)"};
+    for (int k = 0; k < 4; k++) SendMessageA(hLCombo, CB_ADDSTRING, 0, (LPARAM)ln2[k]);
+    SendMessage(hLCombo, CB_SETCURSEL, 0, 0);
+    Lb("Posicao (pontual e spot):", x1, 60, 290);
+    for (int k = 0; k < 3; k++) hLPos[k] = Ed(x1 + k * 66, 78, 62, "0");
+    Lb("Direcao (direcional e spot; para onde aponta):", x1, 108, 290);
+    for (int k = 0; k < 3; k++) hLDir[k] = Ed(x1 + k * 66, 126, 62, "0");
+    Lb("Cor = intensidade (R G B, pode passar de 1):", x1, 156, 290);
+    for (int k = 0; k < 3; k++) hLCol[k] = Ed(x1 + k * 66, 174, 62, "0");
+    Bt("Aplicar", x1, 206, 90, ID_LAPPLY);
+    Bt("Intens. x0.5", x1 + 96, 206, 92, ID_LHALF);
+    Bt("Intens. x2", x1 + 194, 206, 90, ID_LDBL);
+    Lb("Ligar/desligar: caixas Lua, Farol e Lampiao.", x1, 240, 290);
+    gPanel[2].assign(gAll.begin() + s2, gAll.end());
+    showPanel(0);
 
     EnumChildWindows(hMain, setFontProc, 0);
 }
@@ -1775,28 +2136,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             gSelObj = pickObject(gScene, cam, px, py, IW, IH);
             gHasPick = (gSelObj != nullptr);
             gPickX = px; gPickY = py;
+            SetFocus(hwnd);                                  // teclado (setas) volta a valer para a camera
             updateInfo();
             renderFrame(1);
         }
-        return 0;
-    }
-
-    case WM_HSCROLL: {                                       // sliders da camera
-        readSliders();
-        int code = LOWORD(wp);
-        // O slider manda VARIAS mensagens por mexida (ex.: THUMBPOSITION e depois ENDTRACK ao soltar).
-        // Durante o movimento: previa rapida; imagem completa so uma vez, no ENDTRACK (fim do movimento).
-        if (code == TB_ENDTRACK) {
-            KillTimer(hwnd, ID_TIMER_PREV);
-            KillTimer(hwnd, ID_TIMER_FULL);
-            renderFrame(1);
-        } else {
-            // Nao renderiza aqui: so agenda a previa. WM_TIMER tem prioridade baixa no Windows, entao
-            // se o slider mandou 20 mensagens seguidas, todas sao lidas antes e sai UMA previa so,
-            // ja com a posicao final (antes saiam 20 previas em fila e a janela "travava").
-            SetTimer(hwnd, ID_TIMER_PREV, 10, NULL);
-            SetTimer(hwnd, ID_TIMER_FULL, 250, NULL);   // garantia: se nao vier ENDTRACK (ex.: roda do mouse),
-        }                                               // a imagem completa sai 0,25 s depois da ultima mexida
         return 0;
     }
 
@@ -1811,11 +2154,31 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             loadPreset(id - ID_PRESET);
             renderFrame(1);
         } else if (id >= ID_MOVE && id < ID_MOVE + 6) {
-            if (gSelObj) {
+            double step = 0;
+            if (!getNum(hEdStepMove, step) || !(step > 0 && step < 1e6)) {
+                updateInfo("Passo de mover invalido:\ndigite um numero maior que 0.");
+            } else if (gSelObj) {
                 static const double dv[6][3] = {{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}};
                 int k = id - ID_MOVE;
-                gSelObj->apply(translation(Vec3(dv[k][0], dv[k][1], dv[k][2]) * 0.25));   // TRANSLACAO
+                gSelObj->apply(translation(Vec3(dv[k][0], dv[k][1], dv[k][2]) * step));   // TRANSLACAO (passo digitado)
                 gScene.updateBoxes();                    // objeto mudou de lugar: refaz as caixas da cena
+                gHasPick = false;
+                updateInfo();
+                renderFrame(1);
+            }
+        } else if (id >= ID_ROT && id < ID_ROT + 6) {
+            // ROTACAO do objeto selecionado: o passo digitado (graus) em torno de um eixo (X, Y ou Z do mundo) que passa
+            // pelo CENTRO do objeto (centro da caixa dele). Matriz = T(c) * R * T(-c), feita por around().
+            Vec3 lo, hi;
+            double passo = 0;
+            if (!getNum(hEdStepRot, passo) || !(passo > 0 && passo < 1e6)) {
+                updateInfo("Passo de girar invalido:\ndigite um numero maior que 0.");
+            } else if (gSelObj && gSelObj->bounds(lo, hi)) {
+                int k = id - ID_ROT;                       // 0,1 = X- X+ | 2,3 = Y- Y+ | 4,5 = Z- Z+
+                double ang = (k % 2 == 0) ? -passo : passo;
+                Mat4 R = (k < 2) ? rotationX(ang) : (k < 4) ? rotationY(ang) : rotationZ(ang);
+                gSelObj->apply(around(R, (lo + hi) * 0.5));
+                gScene.updateBoxes();                      // objeto girou: refaz as caixas da cena
                 gHasPick = false;
                 updateInfo();
                 renderFrame(1);
@@ -1823,6 +2186,12 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         } else if (id == ID_CLEAR) {
             gSelObj = nullptr; gHasPick = false;
             updateInfo();
+            renderFrame(1);
+        } else if (id == ID_APPLY) {
+            applyAdvanced();
+        } else if (id >= ID_PROJ && id < ID_PROJ + 3) {      // troca o tipo de projecao na hora
+            gCam.proj = (Projection)(id - ID_PROJ);
+            syncAdvanced();
             renderFrame(1);
         } else if (id == ID_SAVE) {
             saveCurrent();
@@ -1832,6 +2201,20 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             int k = id - ID_CHK;
             gScene.lights[k].enabled = (SendMessage(hChk[k], BM_GETCHECK, 0, 0) == BST_CHECKED);
             renderFrame(1);
+        } else if (id >= ID_TAB && id < ID_TAB + 3) {
+            showPanel(id - ID_TAB);
+        } else if (id >= ID_OBJ && id < ID_OBJ + 6) {
+            objectAction(id - ID_OBJ);
+        } else if (id == ID_RESET) {
+            resetAll();
+        } else if (id == ID_LCOMBO) {
+            if (HIWORD(wp) == CBN_SELCHANGE) fillLightPanel();
+        } else if (id == ID_LAPPLY) {
+            lightAction(0);
+        } else if (id == ID_LHALF) {
+            lightAction(1);
+        } else if (id == ID_LDBL) {
+            lightAction(2);
         }
         return 0;
     }
@@ -1875,7 +2258,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
     wc.lpszClassName = "RayCasterFarol";
     RegisterClassA(&wc);
 
-    RECT rc = {0, 0, 800, 520};
+    RECT rc = {0, 0, 1100, 520};      // 800 + 300: a 2a coluna e a camera avancada
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     AdjustWindowRect(&rc, style, FALSE);
     hMain = CreateWindowExA(0, "RayCasterFarol", "Ray Caster - Farol na praia (clique na imagem para fazer o PICK)",
@@ -1899,6 +2282,28 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
 
     MSG m;
     while (GetMessageA(&m, NULL, 0, 0) > 0) {
+        // Camera pelo teclado, so quando o foco NAO esta num campo de texto / lista
+        if (m.message == WM_KEYDOWN) {
+            char cls[16] = {0};
+            GetClassNameA(GetFocus(), cls, sizeof(cls));
+            bool typing = (lstrcmpiA(cls, "Edit") == 0 || lstrcmpiA(cls, "ComboBox") == 0);
+            if (!typing && navCamera(m.wParam)) continue;
+        }
+        // Nos campos da camera avancada: ENTER aplica, TAB / SHIFT+TAB pula de campo
+        if (m.message == WM_KEYDOWN && (m.wParam == VK_RETURN || m.wParam == VK_TAB)) {
+            int idx = -1;
+            for (int i = 0; i < nAdv; i++) if (m.hwnd == hAdv[i]) idx = i;
+            if (idx >= 0) {
+                if (m.wParam == VK_RETURN) {
+                    applyAdvanced();
+                } else {
+                    int nx = (idx + ((GetKeyState(VK_SHIFT) & 0x8000) ? nAdv - 1 : 1)) % nAdv;
+                    SetFocus(hAdv[nx]);
+                    SendMessage(hAdv[nx], EM_SETSEL, 0, -1);
+                }
+                continue;
+            }
+        }
         TranslateMessage(&m);
         DispatchMessageA(&m);
     }
