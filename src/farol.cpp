@@ -1,17 +1,10 @@
-// ============================================================
-//  farol.cpp  (parte 5 de 6) - PROGRAMA COMPLETO: ray caster + PICK + INTERFACE GRAFICA
-//  (janela do Windows, sem bibliotecas)
+// farol.cpp - programa completo: ray caster + pick + interface (janela do Windows)
 //
-//  Este arquivo traz TUDO: o ray caster das outras partes + a janela.
+// arquivos usados (na pasta do programa, em assets/ ou ../assets/):
+//   areia.bmp, listras.bmp, estrela.obj, WoodenBoat.obj, beach_ball.obj,
+//   beach_ball.bmp, Rock_1.OBJ e Rock_1.bmp
 //
-//  Arquivos usados (procurados na pasta do programa, em assets/ ou ../assets/):
-//     areia.bmp, listras.bmp, estrela.obj, WoodenBoat.obj, beach_ball.obj,
-//     beach_ball.bmp, Rock_1.OBJ e Rock_1.bmp
-//
-//  Compilar (MinGW / g++ no Windows):
-//     g++ -O2 -std=gnu++11 farol.cpp -o farol.exe -mwindows -lgdi32 -lcomctl32 -lcomdlg32
-//  Rodar:  farol.exe   (de dois cliques, ou .\farol.exe)
-// ============================================================
+// compilar: g++ -O2 -std=gnu++11 farol.cpp -o farol.exe -mwindows -lgdi32 -lcomctl32 -lcomdlg32
 #define _WIN32_WINNT 0x0601
 #define _WIN32_IE 0x0600
 #define WIN32_LEAN_AND_MEAN
@@ -39,13 +32,7 @@ const double INF = std::numeric_limits<double>::infinity();
 const double EPS = 1e-4;
 const double PI  = 3.14159265358979323846;
 
-// ------------------------------------------------------------
-// Onde procurar texturas e modelos (.bmp / .obj).
-//   Tenta, em ordem: a pasta atual, assets/ e ../assets/ (rodando da raiz do
-//   projeto ou de build/) e, por fim, a pasta assets/ do código-fonte, cujo
-//   caminho o CMake passa em ASSETS_DIR. Assim o programa acha os arquivos
-//   mesmo que eles não estejam ao lado do executável.
-// ------------------------------------------------------------
+// procura texturas e modelos: pasta atual, assets/, ../assets/ e por fim o ASSETS_DIR do CMake
 #ifndef ASSETS_DIR
 #define ASSETS_DIR "assets"
 #endif
@@ -58,9 +45,7 @@ static std::string findAsset(const std::string& nome) {
     return nome;   // não achou: devolve o nome puro (o carregamento falha e o aviso aparece)
 }
 
-// ------------------------------------------------------------
-// 1) Vetor 3D
-// ------------------------------------------------------------
+// 1) vetor 3d
 struct Vec3 {
     double x = 0, y = 0, z = 0;
     Vec3() {}
@@ -87,11 +72,8 @@ struct Ray {
     Vec3 at(double t) const { return origin + dir * t; }
 };
 
-// ------------------------------------------------------------
-// 2) MATRIZ 4x4 (coordenadas homogêneas) e as TRANSFORMAÇÕES
-//    Um ponto (x,y,z) vira (x,y,z,1); uma direção vira (x,y,z,0).
-//    Por isso a translação mexe nos pontos mas não nas direções.
-// ------------------------------------------------------------
+// 2) matriz 4x4 e transformações
+// ponto = (x,y,z,1) e direção = (x,y,z,0), por isso a translação não mexe nas direções
 struct Mat4 {
     double m[4][4];
     Mat4() { for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) m[i][j] = (i == j) ? 1 : 0; }
@@ -116,13 +98,13 @@ struct Mat4 {
                 m[1][0] * d.x + m[1][1] * d.y + m[1][2] * d.z,
                 m[2][0] * d.x + m[2][1] * d.y + m[2][2] * d.z};
     }
-    // Normais se transformam com a TRANSPOSTA DA INVERSA. Chame isto em cima da matriz inversa.
+    // normais usam a transposta da inversa (chamar em cima da matriz inversa)
     Vec3 normalFromInverse(const Vec3& n) const {
         return {m[0][0] * n.x + m[1][0] * n.y + m[2][0] * n.z,
                 m[0][1] * n.x + m[1][1] * n.y + m[2][1] * n.z,
                 m[0][2] * n.x + m[1][2] * n.y + m[2][2] * n.z};
     }
-    // Inversa por eliminação de Gauss-Jordan
+    // inversa (Gauss-Jordan)
     Mat4 inverse() const {
         double a[4][8];
         for (int i = 0; i < 4; i++)
@@ -146,15 +128,15 @@ struct Mat4 {
     }
 };
 
-// ---- Translação ----
+// translação
 Mat4 translation(Vec3 t) {
     Mat4 r; r.m[0][3] = t.x; r.m[1][3] = t.y; r.m[2][3] = t.z; return r;
 }
-// ---- Escala ----
+// escala
 Mat4 scaling(Vec3 s) {
     Mat4 r; r.m[0][0] = s.x; r.m[1][1] = s.y; r.m[2][2] = s.z; return r;
 }
-// ---- Rotação em torno dos eixos X, Y ou Z (ângulo em graus) ----
+// rotação em X, Y ou Z (graus)
 Mat4 rotationX(double deg) {
     double c = std::cos(deg * PI / 180), s = std::sin(deg * PI / 180);
     Mat4 r; r.m[1][1] = c; r.m[1][2] = -s; r.m[2][1] = s; r.m[2][2] = c; return r;
@@ -168,8 +150,8 @@ Mat4 rotationZ(double deg) {
     Mat4 r; r.m[0][0] = c; r.m[0][1] = -s; r.m[1][0] = s; r.m[1][1] = c; return r;
 }
 
-// ---- Rotação em torno de um EIXO ARBITRÁRIO usando QUATÉRNIOS ----
-//  Quatérnio q = (w, x, y, z) = (cos(θ/2), sen(θ/2) * eixo_unitário)
+// rotação em torno de um eixo qualquer (quatérnio)
+// q = (cos(θ/2), sen(θ/2) * eixo unitário)
 struct Quat {
     double w, x, y, z;
     static Quat fromAxisAngle(Vec3 axis, double deg) {
@@ -187,7 +169,7 @@ struct Quat {
     }
 };
 
-// ---- Cisalhamento (shear):  x' = x + sxy*y + sxz*z   etc. ----
+// cisalhamento: x' = x + sxy*y + sxz*z (e assim por diante)
 Mat4 shearing(double sxy, double sxz, double syx, double syz, double szx, double szy) {
     Mat4 r;
     r.m[0][1] = sxy; r.m[0][2] = sxz;
@@ -196,8 +178,8 @@ Mat4 shearing(double sxy, double sxz, double syx, double syz, double szx, double
     return r;
 }
 
-// ---- Espelho em relação a um plano QUALQUER (ponto p0 + normal n) ----
-//  p' = p - 2 * (n·(p - p0)) * n
+// espelho em relação a um plano (ponto p0 + normal n)
+// p' = p - 2 * (n·(p - p0)) * n
 Mat4 mirrorPlane(Vec3 p0, Vec3 normal) {
     Vec3 n = normalize(normal);
     double d = dot(n, p0);
@@ -210,15 +192,12 @@ Mat4 mirrorPlane(Vec3 p0, Vec3 normal) {
     return r;
 }
 
-// Aplica uma transformação "em torno de um ponto" (em vez da origem):  T(p) * A * T(-p)
+// transformação em torno de um ponto: T(p) * A * T(-p)
 Mat4 around(const Mat4& A, Vec3 p) { return translation(p) * A * translation(-p); }
 
-// ------------------------------------------------------------
-// 3) Câmera com 3 tipos de projeção
-//    Eye / At / Up   -> posição, ponto para onde olha, e "cima"
-//    d               -> distância focal (câmera até a janela)
-//    xmin..ymax      -> a JANELA, em coordenadas de câmera (define o campo de visão)
-// ------------------------------------------------------------
+// 3) câmera
+// Eye / At / Up: onde está, para onde olha e o "cima"
+// d: distância até a janela; xmin..ymax: a janela, em coordenadas de câmera
 enum Projection { PERSPECTIVE, ORTHOGRAPHIC, OBLIQUE };
 
 struct Camera {
@@ -231,7 +210,7 @@ struct Camera {
     Vec3 u, v, w;
 
     void updateBasis() {
-        w = normalize(eye - at);     // eixo z da câmera (aponta para TRÁS da câmera)
+        w = normalize(eye - at);     // eixo z da câmera (aponta para trás da câmera)
         u = normalize(cross(up, w)); // eixo x da câmera (direita)
         v = cross(w, u);             // eixo y da câmera (cima)
     }
@@ -245,17 +224,14 @@ struct Camera {
         if (proj == ORTHOGRAPHIC)                      // raios todos paralelos e perpendiculares à janela
             return {origin, -w};
 
-        // OBLÍQUA: raios paralelos, mas INCLINADOS em relação à janela
+        // oblíqua: raios paralelos, mas inclinados em relação à janela
         double a = obliqueAngle * PI / 180;
         Vec3 dir = -w - u * (obliqueScale * std::cos(a)) - v * (obliqueScale * std::sin(a));
         return {origin, normalize(dir)};
     }
 };
 
-// ------------------------------------------------------------
-// 4) TEXTURA: imagem carregada de um .bmp de 24 bits.
-//    sample(u,v) devolve a cor, com interpolação bilinear e repetição (tiling).
-// ------------------------------------------------------------
+// 4) textura (.bmp de 24 bits): sample(u,v) devolve a cor, com interpolação bilinear e repetição
 struct Texture {
     int w = 0, h = 0;
     std::vector<Vec3> px;     // linha 0 = topo da imagem
@@ -300,27 +276,21 @@ struct Texture {
     }
 };
 
-// ------------------------------------------------------------
-// 5) Material (com textura opcional)
-// ------------------------------------------------------------
+// 5) material
 struct Material {
     Vec3 ka, kd, ks;
     double shininess;
     Vec3 ke;
     const Texture* tex;       // se != nullptr, a cor vem da textura
-    double kr = 0;            // REFLEXÃO tipo espelho: 0 = nada, 1 = espelho perfeito (usado no mar)
+    double kr = 0;            // reflexão tipo espelho: 0 = nada, 1 = espelho perfeito (usado no mar)
     std::string nome;         // nome do material (aparece no quadro de info ao clicar no objeto)
     Material() : shininess(1), tex(nullptr) {}
     Material(Vec3 ka, Vec3 kd, Vec3 ks, double sh, Vec3 ke = Vec3(0, 0, 0))
         : ka(ka), kd(kd), ks(ks), shininess(sh), ke(ke), tex(nullptr) {}
 };
 
-// ------------------------------------------------------------
-// 6) Objetos. NOVIDADE: cada objeto tem uma matriz M (local -> mundo).
-//    Truque clássico: em vez de mexer na geometria, transformamos o RAIO
-//    para o espaço do objeto com a inversa de M, fazemos a interseção lá
-//    (onde o objeto é simples) e levamos o resultado de volta ao mundo.
-// ------------------------------------------------------------
+// 6) objetos. Cada um tem uma matriz M (local -> mundo): em vez de mexer na geometria,
+// levamos o raio para o espaço do objeto com a inversa de M, intersectamos lá e voltamos
 struct Object;
 struct Hit {
     double t = INF;
@@ -337,12 +307,10 @@ struct Object {
     bool castsShadow = true;     // false para lâmpadas (a fonte de luz não deve bloquear a própria luz)
     virtual ~Object() {}
 
-    // Aplica uma nova transformação POR CIMA das já feitas
+    // aplica uma nova transformação por cima das anteriores
     void apply(const Mat4& A) { M = A * M; Minv = M.inverse(); updateBox(); }
 
-    // CAIXA NO MUNDO (aceleração): antes de transformar o raio e testar o objeto de verdade,
-    // vê se o raio passa pela caixa que envolve o objeto. A maioria dos raios não passa,
-    // e aí o teste caro (cilindro, cone, malha...) nem é feito.
+    // caixa no mundo: se o raio nem passa por ela, pula o teste caro do objeto
     Vec3 wlo, whi;
     bool hasBox = false;
     void updateBox() { hasBox = bounds(wlo, whi); }
@@ -362,9 +330,7 @@ struct Object {
         return true;
     }
 
-    // Versão rápida do teste da caixa: recebe 1/direção já calculado (uma vez por raio, e não
-    // uma vez por objeto) e descarta a caixa se ela começa depois de tMax (mais longe que o
-    // melhor acerto até agora, ou que a luz no caso da sombra).
+    // teste rápido da caixa: usa 1/direção já calculado e descarta se ela começa depois de tMax
     bool boxHitFast(const Ray& r, const double inv[3], double tMax) const {
         if (!hasBox) return true;
         double t0 = 0, t1 = tMax;
@@ -385,7 +351,7 @@ struct Object {
         return intersectAfterBox(r, h);
     }
     bool intersectAfterBox(const Ray& r, Hit& h) const {
-        Ray lr{Minv.point(r.origin), Minv.dir(r.dir)};     // raio no espaço local (dir NÃO normalizada)
+        Ray lr{Minv.point(r.origin), Minv.dir(r.dir)};     // raio no espaço local (dir não normalizada)
         Hit lh;
         if (!intersectLocal(lr, lh)) return false;
         h = lh;                                            // t é o mesmo no local e no mundo
@@ -398,7 +364,7 @@ struct Object {
     virtual bool intersectLocal(const Ray& r, Hit& h) const = 0;
     virtual bool localBounds(Vec3& lo, Vec3& hi) const { return false; }
 
-    // Caixa que envolve o objeto NO MUNDO (transforma os 8 cantos da caixa local)
+    // Caixa que envolve o objeto NO mundo (transforma os 8 cantos da caixa local)
     bool bounds(Vec3& lo, Vec3& hi) const {
         Vec3 l, h;
         if (!localBounds(l, h)) return false;
@@ -413,7 +379,7 @@ struct Object {
     }
 };
 
-// ---------- Esfera ----------
+// esfera
 struct Sphere : Object {
     Vec3 center;
     double radius;
@@ -445,11 +411,11 @@ struct Sphere : Object {
     }
 };
 
-// ---------- Plano (finito, com textura repetida) ----------
+// plano (finito, com textura repetida)
 struct Plane : Object {
     Vec3 p0, n, t1, t2;
     Vec3 bmin{-INF, -INF, -INF}, bmax{INF, INF, INF};
-    double tileSize = 2.5;      // quantas unidades do mundo ocupa UMA cópia da textura
+    double tileSize = 2.5;      // quantas unidades do mundo ocupa uma cópia da textura
     Plane(std::string nm, Vec3 p, Vec3 normal, Vec3 lo, Vec3 hi, Material m) {
         name = nm; p0 = p; n = normalize(normal); bmin = lo; bmax = hi; mat = m;
         Vec3 ref = (std::fabs(n.y) < 0.9) ? Vec3(0, 1, 0) : Vec3(1, 0, 0);
@@ -478,7 +444,7 @@ Vec3 discExtent(const Vec3& n, double R) {
                 R * std::sqrt(maxOf(0.0, 1 - n.z * n.z)));
 }
 
-// ---------- Cilindro ----------
+// cilindro
 struct Cylinder : Object {
     Vec3 base, axis, e1, e2;
     double H, R;
@@ -541,7 +507,7 @@ struct Cylinder : Object {
     }
 };
 
-// ---------- Cone ----------
+// cone
 struct Cone : Object {
     Vec3 base, axis;
     double H, R;
@@ -599,11 +565,8 @@ struct Cone : Object {
     }
 };
 
-// ---------- Malha de triângulos ----------
-// Triângulo. Os campos depois de v0, v1, v2 são OPCIONAIS (vêm do .obj):
-//   uv0..uv2 = coordenadas de textura (só x e y são usados)  -> hasUV
-//   n0..n2   = normais nos vértices (sombreamento suave)      -> hasN
-// Quem cria com {a, b, c} fica com o resto zerado (sem UV, sem normais), como antes.
+// malha de triângulos
+// triângulo: uv0..uv2 e n0..n2 são opcionais (vêm do .obj)
 struct Triangle {
     Vec3 v0, v1, v2;
     Vec3 uv0, uv1, uv2;
@@ -611,7 +574,7 @@ struct Triangle {
     bool hasUV, hasN;
 };
 
-// Teste raio x caixa alinhada aos eixos (método das "fatias"). Só aceita t entre EPS e tMax.
+// Teste raio x caixa alinhada aos eixos (método das "fatias"). Só aceita t entre eps e tMax.
 static bool rayBox(const Ray& r, const Vec3& lo, const Vec3& hi, double tMax) {
     double t0 = EPS, t1 = tMax;
     const double o[3] = {r.origin.x, r.origin.y, r.origin.z};
@@ -627,7 +590,7 @@ static bool rayBox(const Ray& r, const Vec3& lo, const Vec3& hi, double tMax) {
     return true;
 }
 
-// Interseção raio x triângulo (Möller–Trumbore). Devolve true, o t do acerto e as
+// Interseção raio x triângulo (Möller-Trumbore). Devolve true, o t do acerto e as
 // coordenadas baricêntricas (u, v) do ponto: P = (1-u-v)*v0 + u*v1 + v*v2.
 static bool hitTriangle(const Ray& r, const Triangle& tr, double& t, double& u, double& v) {
     Vec3 e1 = tr.v1 - tr.v0, e2 = tr.v2 - tr.v0;
@@ -655,10 +618,8 @@ struct Mesh : Object {
     std::vector<Triangle> tris;
     Vec3 lo{INF, INF, INF}, hi{-INF, -INF, -INF};
 
-    // BVH (hierarquia de caixas): árvore em que cada nó guarda uma caixa que envolve
-    // um grupo de triângulos. O raio só desce nos nós cuja caixa ele acerta, então
-    // um modelo .obj com milhares de triângulos testa só algumas dezenas por raio.
-    // Folha: count > 0 (triângulos tris[start .. start+count-1]).  Nó interno: left/right.
+    // BVH: árvore de caixas, cada nó guarda a caixa de um grupo de triângulos.
+    // O raio só desce nos nós que ele acerta. Folha: count > 0; nó interno: left/right.
     struct Node { Vec3 lo, hi; int left = -1, right = -1, start = 0, count = 0; };
     std::vector<Node> bvh;      // vazio = sem BVH (testa todos os triângulos, como antes)
 
@@ -733,7 +694,7 @@ struct Mesh : Object {
         hit.t = best; hit.point = r.at(best);
         const Triangle& T = *bestTri;
         double w0 = 1 - bu - bv;
-        if (T.hasN)      // sombreamento SUAVE: interpola as normais dos vértices
+        if (T.hasN)      // sombreamento suave: interpola as normais dos vértices
             hit.normal = normalize(T.n0 * w0 + T.n1 * bu + T.n2 * bv);
         else             // sombreamento facetado: normal da face
             hit.normal = normalize(cross(T.v1 - T.v0, T.v2 - T.v0));
@@ -746,23 +707,10 @@ struct Mesh : Object {
     bool localBounds(Vec3& l, Vec3& h) const override { l = lo; h = hi; return !tris.empty(); }
 };
 
-// ------------------------------------------------------------
-// CARREGADOR DE MODELOS .OBJ (formato de texto do Wavefront)
-//   Lê só o que o ray caster usa:
-//     v x y z        -> vértice
-//     f a b c ...    -> face (triângulo, quadrado ou polígono, que vira um "leque" de triângulos)
-//   Aceita as faces nos formatos  a,  a/t,  a/t/n,  a//n  e índices negativos.
-//     vt u v         -> coordenada de textura (a textura em si vem do Material)
-//     vn x y z       -> normal de vértice (sombreamento suave)
-//   O resto (o, g, usemtl, s, mtllib...) é ignorado: a cor vem do Material.
-//
-//   Normalização (tamanho > 0): o modelo é centralizado em x e z, apoiado em y = 0
-//   e escalado para que o seu maior lado meça 'tamanho'. Assim um .obj de qualquer
-//   escala chega "do tamanho certo" e depois é posicionado com apply(...),
-//   igual às outras malhas.  tamanho <= 0 mantém as coordenadas do arquivo.
-//
-//   Devolve o número de triângulos lidos (0 = arquivo não encontrado ou sem faces).
-// ------------------------------------------------------------
+// carregador de .obj (só v, vt, vn e f; o resto é ignorado)
+// faces aceitam a, a/t, a/t/n, a//n e índices negativos; polígono vira leque de triângulos
+// tamanho > 0: centraliza em x e z, apoia em y = 0 e escala o maior lado para 'tamanho'
+// devolve o número de triângulos lidos (0 = arquivo não encontrado)
 int loadOBJ(Mesh& m, const char* path, double tamanho = 1.0) {
     std::ifstream f(path);
     if (!f) return 0;
@@ -854,19 +802,18 @@ void addPyramid(Mesh& m, Vec3 a, Vec3 b, double height) {
     m.addQuad(c0, c1, c2, c3);
 }
 
-// ------------------------------------------------------------
-// 7) Luzes, cena, sombra e Phong (com textura)
-// ------------------------------------------------------------
-// Uma struct só para os 3 tipos de luz (a luz AMBIENTE fica na Scene)
+// 7) luzes, cena, sombra e Phong
+// uma struct só para os 3 tipos de luz (a ambiente fica na Scene)
 struct Light {
     enum Type { LIGHT_POINT, LIGHT_SPOT, LIGHT_DIRECTIONAL } type = LIGHT_POINT;
     Vec3 pos, dir, color;
     double a = 1, b = 0, c = 0;              // atenuação 1/(a + b*d + c*d^2)  (pontual e spot)
     double innerCos = 1, outerCos = 0;       // cones do spot: dentro de inner = luz total, fora de outer = escuro
-    std::vector<const Object*> semSombra;    // objetos que NÃO bloqueiam ESTA luz (ex.: o poste do próprio lampião)
+    std::vector<const Object*> semSombra;    // objetos que não bloqueiam esta luz (ex.: o poste do próprio lampião)
     bool enabled = true;                     // checkbox da interface liga/desliga
+    const Object* emissor = nullptr;         // a esfera que representa a luz (lampada do farol, lampiao): fica apagada quando a luz é desligada
 
-    // PONTUAL: ilumina para todos os lados a partir de uma posição
+    // pontual: ilumina para todos os lados a partir de uma posição
     static Light point(Vec3 pos, Vec3 color, double a, double b, double c) {
         Light l; l.type = LIGHT_POINT; l.pos = pos; l.color = color; l.a = a; l.b = b; l.c = c; return l;
     }
@@ -878,7 +825,7 @@ struct Light {
         l.innerCos = std::cos(innerDeg * PI / 180); l.outerCos = std::cos(outerDeg * PI / 180);
         return l;
     }
-    // DIRECIONAL: raios paralelos, como a luz da lua (sem posição, sem atenuação)
+    // direcional: raios paralelos, como a luz da lua (sem posição, sem atenuação)
     static Light directional(Vec3 dirFromLight, Vec3 color) {
         Light l; l.type = LIGHT_DIRECTIONAL; l.dir = normalize(dirFromLight); l.color = color; return l;
     }
@@ -892,9 +839,7 @@ struct Scene {
 
     template <class T> T* add(T* o) { objects.emplace_back(o); return o; }
 
-    // BVH DA CENA: a mesma ideia da BVH das malhas, só que com os OBJETOS. Em vez de testar
-    // as ~50 caixas da cena em todo raio, o raio desce numa árvore de caixas e só chega aos
-    // objetos que estão no caminho dele. Objetos sem caixa ficam numa lista à parte.
+    // BVH da cena: igual à das malhas, mas com os objetos. Objetos sem caixa ficam numa lista à parte.
     struct SNode { Vec3 lo, hi; int left = -1, right = -1, start = 0, count = 0; };
     std::vector<SNode> nodes;
     std::vector<const Object*> ordem;        // objetos com caixa, na ordem das folhas
@@ -929,8 +874,7 @@ struct Scene {
         return id;
     }
 
-    // Calcula a caixa (no mundo) de todos os objetos e monta a BVH da cena.
-    // Chamar depois de montar a cena e sempre que um objeto mudar de lugar.
+    // calcula as caixas dos objetos e monta a BVH da cena (chamar depois de montar a cena ou mover um objeto)
     void updateBoxes() {
         ordem.clear(); semCaixa.clear(); nodes.clear();
         for (auto& o : objects) {
@@ -956,7 +900,7 @@ static bool slabHit(const Vec3& lo, const Vec3& hi, const Ray& r, const double i
     return true;
 }
 
-// 1/direção do raio (com proteção para componente zero), calculado uma vez por raio
+// 1/direção do raio (protege contra componente zero)
 static void invDir(const Ray& r, double inv[3]) {
     const double d[3] = {r.dir.x, r.dir.y, r.dir.z};
     for (int i = 0; i < 3; i++) {
@@ -1043,7 +987,7 @@ bool inShadow(const Scene& s, const Ray& toLight, double distToLight, const Ligh
 }
 
 static bool gDestaque = true;          // destaque amarelo do objeto selecionado (caixa na aba Material)
-const Object* gSelected = nullptr;     // objeto escolhido pelo PICK (aparece com um brilho amarelo)
+const Object* gSelected = nullptr;     // objeto escolhido pelo pick (aparece com um brilho amarelo)
 
 Vec3 shade(const Scene& s, const Ray& ray, const Hit& hit) {
     const Material& m = hit.obj->mat;
@@ -1058,7 +1002,10 @@ Vec3 shade(const Scene& s, const Ray& ray, const Hit& hit) {
         kd = c; ka = c * 0.4;
     }
 
-    Vec3 color = m.ke + ka * s.ambient;
+    Vec3 ke = m.ke;                                          // luz desligada -> a esfera dela para de emitir (ke = 0)
+    for (const Light& l : s.lights)
+        if (!l.enabled && l.emissor == hit.obj) ke = Vec3(0, 0, 0);
+    Vec3 color = ke + ka * s.ambient;
 
     for (const Light& light : s.lights) {
         if (!light.enabled) continue;
@@ -1101,13 +1048,8 @@ Vec3 shade(const Scene& s, const Ray& ray, const Hit& hit) {
     return color;
 }
 
-// ------------------------------------------------------------
-// REFLEXÃO (o mar funciona como um espelho meio escuro)
-//   Se o objeto atingido tem kr > 0, lança um RAIO REFLETIDO a partir do ponto
-//   e mistura a cor do que ele acerta:  cor = (1 - kr) * Phong  +  kr * cor_refletida.
-//   'depth' limita quantas vezes o raio pode quicar (aqui basta 1 ou 2).
-//   A superfície da água ganha ondinhas: a normal é levemente "balançada" por senos.
-// ------------------------------------------------------------
+// reflexão: se kr > 0, lança um raio refletido e mistura: cor = (1 - kr) * phong + kr * refletida
+// 'depth' limita as quicadas; a água ganha ondinhas balançando a normal com senos
 Vec3 waterNormal(const Vec3& p, const Vec3& n) {
     double dx = 0.018 * std::cos(p.x * 7.0 + p.z * 2.0) + 0.010 * std::cos(p.x * 13.0 - p.z * 5.0);
     double dz = 0.018 * std::cos(p.z * 9.0 - p.x * 1.5) + 0.010 * std::cos(p.z * 17.0 + p.x * 4.0);
@@ -1129,11 +1071,7 @@ Vec3 trace(const Scene& s, const Ray& ray, int depth) {
     return color;
 }
 
-// ------------------------------------------------------------
-// 8) Confere o 1º octante (com as transformações já aplicadas)
-//    Obs.: a caixa é "conservadora" (um pouco maior que o objeto
-//    real quando há rotação), então um aviso pode ser exagero.
-// ------------------------------------------------------------
+// 8) confere o 1º octante (a caixa é um pouco maior que o objeto quando há rotação, então o aviso pode exagerar)
 void checkFirstOctant(const Scene& s) {
     bool ok = true;
     for (const auto& o : s.objects) {
@@ -1178,22 +1116,18 @@ void saveBMP(const char* name, const std::vector<Vec3>& img, int W, int H) {
 }
 
 
-// ============================================================
-//  PARTE 2: CENA, PICK e INTERFACE GRAFICA (API do Windows)
-// ============================================================
+// parte 2: cena, pick e interface (API do Windows)
 #include <commctrl.h>
 
-// ---- Texturas (globais, para existirem enquanto o programa roda) ----
+// texturas (globais)
 static Texture texAreia, texListras, texBola, texRocha;
 static bool okAreia = false, okListras = false, okEstrela = false, okBola = false, okRocha = false;
 
-// ------------------------------------------------------------
-// Monta a cena (a mesma de projecoes.cpp)
-// ------------------------------------------------------------
+// monta a cena (a mesma de projecoes.cpp)
 static void buildScene(Scene& scene) {
-    // ---- Texturas (arquivos .bmp na mesma pasta do executável) ----
+    // texturas (.bmp na pasta do executável)
 
-    // ---- Materiais ----
+    // materiais
     Material areia   {{0.30, 0.27, 0.20}, {0.76, 0.70, 0.50}, {0.05, 0.05, 0.05}, 4}; areia.nome = "Areia";
     Material torre   {{0.35, 0.35, 0.35}, {0.90, 0.90, 0.88}, {0.30, 0.30, 0.30}, 20}; torre.nome = "Torre Listrada";
     Material telhado {{0.30, 0.05, 0.05}, {0.75, 0.12, 0.10}, {0.50, 0.50, 0.50}, 40}; telhado.nome = "Telhado";
@@ -1206,21 +1140,17 @@ static void buildScene(Scene& scene) {
     if (okListras) torre.tex = &texListras;
 
 
-    // ESCALA DA CENA: 1 unidade ~ 2 metros. Os tamanhos foram escolhidos para ficarem
-    //   coerentes entre si: farol ~12 m, posto de salva-vidas ~6 m (plataforma a ~2,5 m),
-    //   lampião ~3,5 m, botes ~4,4 m, bola de praia ~70 cm, estrela-do-mar ~70 cm.
+    // escala: 1 unidade ~ 2 m (farol ~12 m, posto ~6 m, lampião ~3,5 m, botes ~4,4 m)
 
     // chão (plano finito com textura de areia)
     scene.add(new Plane("chao", {0, 0.5, 0}, {0, 1, 0}, {0.5, 0.4, 0.5}, {9.5, 0.6, 7.8}, areia));
 
-    // MAR: plano um pouco abaixo da areia, na frente da praia (z de 7.8 a 9.5).
-    //   Ele passa também por baixo da areia, para não sobrar fresta entre os dois.
-    //   kr = 0.55 -> reflete o farol, o lampião, o barco e o brilho das luzes.
+    // mar: plano logo abaixo da areia (z de 7.8 a 9.5), kr alto para refletir o resto da cena
     Material agua {{0.02, 0.05, 0.10}, {0.05, 0.16, 0.28}, {0.90, 0.90, 0.90}, 120}; agua.nome = "Agua";
     agua.kr = 0.60;
     scene.add(new Plane("mar", {0, 0.44, 0}, {0, 1, 0}, {0.5, 0.34, 0.5}, {9.5, 0.54, 9.5}, agua));
 
-    // farol: cilindro (com listras) + varanda + lâmpada (esfera) + telhado (cone)
+    // farol: torre listrada + varanda + lâmpada (esfera) + telhado (cone)
     scene.add(new Cylinder("torre", {7, 0.5, 3.5}, {0, 1, 0}, 4.0, 0.7, torre));
     Cylinder* varanda = scene.add(new Cylinder("varanda", {7, 4.5, 3.5}, {0, 1, 0}, 0.2, 1.0, telhado));
     varanda->castsShadow = false;          // senão a varanda tapa quase toda a luz do farol
@@ -1228,9 +1158,7 @@ static void buildScene(Scene& scene) {
     lampadaFarol->castsShadow = false;     // a luz pontual fica dentro dela
     scene.add(new Cone("telhado_farol", {7, 5.4, 3.5}, {0, 1, 0}, 1.1, 0.9, telhado));
 
-    // POSTO DE SALVA-VIDAS - todas as peças são modeladas em volta da ORIGEM (chão em y = 0,
-    //   frente virada para o mar, +z) e depois recebem as MESMAS transformações:
-    //   1) rotação de 15° em torno do eixo Y   2) TRANSLAÇÃO até o lugar final na areia
+    // posto de salva-vidas: peças modeladas na origem (frente para +z), depois giradas 15° em Y e levadas à areia
     Material vermelhoSV {{0.30, 0.05, 0.04}, {0.85, 0.12, 0.10}, {0.35, 0.35, 0.35}, 25}; vermelhoSV.nome = "Vermelho Posto";
     Material amareloSV  {{0.32, 0.26, 0.04}, {0.95, 0.78, 0.12}, {0.30, 0.30, 0.30}, 20}; amareloSV.nome = "Amarelo Posto";
     Material brancoSV   {{0.30, 0.30, 0.30}, {0.92, 0.92, 0.90}, {0.20, 0.20, 0.20}, 15}; brancoSV.nome = "Branco Posto";
@@ -1243,7 +1171,7 @@ static void buildScene(Scene& scene) {
     for (int i = 0; i < 2; i++)
         for (int k = 0; k < 2; k++)
             posto.push_back(scene.add(new Cylinder("posto_perna", {px[i], 0, pz[k]}, {0, 1, 0}, 1.25, 0.06, brancoSV)));
-    // plataforma de madeira (passa um pouco da cabine na frente: é o "deck" de onde se vigia o mar)
+    // plataforma de madeira (o deck na frente da cabine)
     Mesh* deck = scene.add(new Mesh("posto_plataforma", madeira));
     addBox(*deck, {-0.75, 1.2, -0.65}, {0.75, 1.3, 0.85});
     posto.push_back(deck);
@@ -1259,8 +1187,7 @@ static void buildScene(Scene& scene) {
     Mesh* telhadoSV = scene.add(new Mesh("posto_telhado", amareloSV));
     addPyramid(*telhadoSV, {-0.78, 2.3, -0.72}, {0.78, 2.3, 0.58}, 0.45);
     posto.push_back(telhadoSV);
-    // escada branca na frente da plataforma (virada para o mar): 2 corrimãos inclinados + degraus,
-    //   tudo com CILINDROS de eixo qualquer (do pé da escada, na areia, até acima da plataforma)
+    // escada na frente: 2 corrimãos inclinados + 5 degraus, tudo com cilindros
     Vec3 pe(0.0, 0.0, 1.55), topo(0.0, 1.50, 0.83);
     Vec3 eixoEscada = topo - pe;
     double compEscada = length(eixoEscada);
@@ -1281,35 +1208,28 @@ static void buildScene(Scene& scene) {
 
     for (Object* o : posto) { o->apply(giraPosto); o->apply(levaPosto); }
 
-    // BARCO (modelo WoodenBoat.obj) - lido de arquivo, depois: rotação de 90° em Y (o modelo vem
-    //   deitado em Z) e translação até o mar, boiando reto
+    // barco (WoodenBoat.obj): gira 90° em Y (o modelo vem deitado em Z) e vai para o mar
     Mesh* barco = scene.add(new Mesh("barco", madeira));
     int nBarco = loadOBJ(*barco, findAsset("WoodenBoat.obj").c_str(), 2.2);   // comprimento 2.2 (~4,4 m, um bote a remo)
     if (nBarco > 0) {
         barco->apply(rotationY(90));                        // proa (+Z no arquivo) passa a apontar para +X
         barco->apply(translation({2.4, 0.43, 8.65}));     // quilha 1 cm dentro d'água (mar em y = 0.44)
 
-        // SEGUNDO BARCO = cópia do primeiro ESPELHADA em relação a um PLANO ARBITRÁRIO
-        //   (passa por (4.5, 0.4, 8.65), normal (1, 0, -0.06) -> não é paralelo a nenhum plano dos eixos).
-        //   O espelho inverte o barco: a proa (pontuda) aponta para o outro lado e a popa
-        //   (reta) troca de lado, coisa que nenhuma translação faria.
-        //   A inclinação da normal é pequena porque o espelho também desloca o barco em z
-        //   (2 x distância até o plano x componente z da normal) e a faixa de mar é estreita.
+        // segundo barco: cópia do primeiro espelhada num plano qualquer
+        // (passa por (4.5, 0.4, 8.65), normal (1, 0, -0.06)); o espelho inverte proa e popa
+        // a normal quase não inclina porque o espelho também desloca o barco em z e o mar é estreito
         Mesh* barco2 = scene.add(new Mesh(*barco));      // copia malha + transformações já aplicadas
         barco2->name = "barco_espelhado";
         barco2->apply(mirrorPlane({4.5, 0.4, 8.65}, {1, 0, -0.06}));
     }
 
-    // BOLA DE PRAIA (modelo beach_ball.obj, com TEXTURA e normais suaves) no lugar da boia.
-    //   loadOBJ deixa a bola com 0.35 de diâmetro (~70 cm), apoiada em y = 0; ela é girada em torno
-    //   do próprio centro (para os gomos aparecerem inclinados) e levada à areia.
+    // bola de praia (beach_ball.obj, com textura): diâmetro 0.35, girada em torno do centro e levada à areia
     Material plasticoBola {{0.30, 0.30, 0.30}, {0.90, 0.90, 0.90}, {0.60, 0.60, 0.60}, 50}; plasticoBola.nome = "Plastico da bola";
     if (okBola) plasticoBola.tex = &texBola;
     Mesh* bola = scene.add(new Mesh("bola_de_praia", plasticoBola));
     const double diamBola = 0.35;
     if (loadOBJ(*bola, findAsset("beach_ball.obj").c_str(), diamBola) > 0) {
-        // rotação em torno de um EIXO ARBITRÁRIO (1, 0.3, 0.2) com QUATÉRNIO, pelo centro da bola:
-        //   os gomos ficam inclinados, como se ela tivesse acabado de rolar
+        // gira em torno de um eixo qualquer (1, 0.3, 0.2) com quatérnio, pelo centro da bola
         Quat q = Quat::fromAxisAngle({1.0, 0.3, 0.2}, 40);
         bola->apply(around(q.toMatrix(), {0, diamBola / 2, 0}));
         bola->apply(translation({5.6, 0.5, 6.5}));
@@ -1319,10 +1239,7 @@ static void buildScene(Scene& scene) {
         scene.add(new Sphere("boia", {5.6, 0.5 + diamBola / 2, 6.5}, diamBola / 2, boia));
     }
 
-    // PEDRA (modelo Rock_1.OBJ, com TEXTURA Rock_1.bmp e normais suaves).
-    //   O arquivo vem com o eixo Z para cima, então ele é deitado de volta com uma rotação
-    //   em X; depois recebe uma ESCALA não uniforme leve (um pouco mais larga em x),
-    //   um giro em Y e a translação até a areia.
+    // pedra (Rock_1.OBJ, textura Rock_1.bmp): deitada com rotação em X, escala não uniforme leve, giro em Y e translação
     Material pedraTex = pedra; pedraTex.nome = "Pedra com textura";
     if (okRocha) pedraTex.tex = &texRocha;
     Mesh* rocha = scene.add(new Mesh("pedra", pedraTex));
@@ -1330,11 +1247,11 @@ static void buildScene(Scene& scene) {
         Vec3 lo = rocha->lo, hi = rocha->hi;                         // caixa do modelo já normalizado
         rocha->apply(rotationX(-90));                                // Z do arquivo vira o "cima" (y)
         rocha->apply(translation({0, -lo.z, (lo.y + hi.y) / 2}));    // apoia em y = 0 e centraliza em z
-        rocha->apply(scaling({1.1, 1.0, 0.95}));                     // ESCALA não uniforme (leve, para não deformar)
+        rocha->apply(scaling({1.1, 1.0, 0.95}));                     // escala não uniforme (leve, para não deformar)
         rocha->apply(rotationY(25));
         rocha->apply(translation({8.5, 0.5, 5.0}));
     } else {
-        // sem o arquivo: volta a ser a pedra antiga (esfera ESCALADA e girada em Z)
+        // sem o arquivo: volta a ser a pedra antiga (esfera escalada e girada em Z)
         scene.objects.pop_back();
         Vec3 cp(8.5, 0.75, 5.0);
         Sphere* r = scene.add(new Sphere("pedra", cp, 0.8, pedra));
@@ -1342,28 +1259,25 @@ static void buildScene(Scene& scene) {
         r->apply(around(rotationZ(20), cp));
     }
 
-    // MASTRO + BANDEIRA: a bandeira recebe CISALHAMENTO; depois os dois são inclinados juntos (rotação em X)
+    // mastro + bandeira: a bandeira leva cisalhamento e depois os dois são inclinados juntos (rotação em X)
     Cylinder* mastro = scene.add(new Cylinder("mastro", {5.0, 0.5, 2.6}, {0, 1, 0}, 3.2, 0.05, madeira));
     Mesh* bandeira = scene.add(new Mesh("bandeira", tecido));
     bandeira->addQuad({4.95, 2.7, 2.6}, {3.85, 2.7, 2.6}, {3.85, 3.4, 2.6}, {4.95, 3.4, 2.6});   // tremula para -x (longe da sombra do farol)
-    // Cisalhamento ancorado no mastro (x = 4.95): quanto mais longe do mastro (dx < 0), mais a bandeira
-    //   cai (y' = y + 0.30*dx)  e vai para trás (z' = z + 0.35*dx).  A borda do mastro fica parada.
+    // cisalhamento preso no mastro (x = 4.95): quanto mais longe dele (dx < 0), mais a bandeira cai (y) e vai para trás (z)
     bandeira->apply(around(shearing(0, 0, 0.30, 0, 0.35, 0), {4.95, 0, 2.6}));
     Mat4 inclina = around(rotationX(-6), {5.0, 0.5, 2.6});
     mastro->apply(inclina);
     bandeira->apply(inclina);
 
-    // LAMPIÃO: poste (cilindro) + lâmpada (esfera que emite luz e não projeta sombra)
+    // lampião: poste + lâmpada (esfera que emite luz e não faz sombra)
     Cylinder* poste = scene.add(new Cylinder("poste_lampiao", {6.0, 0.5, 7.0}, {0, 1, 0}, 1.6, 0.05, madeira));
-    // (o poste faz sombra da lua e do farol; só não bloqueia a luz do próprio lampião, ver LUZES)
+    // (o poste faz sombra da lua e do farol, só não bloqueia a luz do próprio lampião)
     Sphere* lampiao = scene.add(new Sphere("lampiao", {6.0, 2.25, 7.0}, 0.16, lampada));
     lampiao->castsShadow = false;
-    // chapéu do lampião (cone): a luz só sai para baixo, por isso ele é um SPOT
+    // chapéu (cone): a luz só sai para baixo, por isso é spot
     scene.add(new Cone("chapeu_lampiao", {6.0, 2.36, 7.0}, {0, 1, 0}, 0.16, 0.26, telhado));
 
-    // MODELO .OBJ: estrela-do-mar lida de arquivo (estrela.obj, na pasta do executável).
-    //   loadOBJ deixa o modelo com 0.35 de largura (~70 cm), centrado na origem e apoiado em y = 0;
-    //   depois ele é girado e levado ao lugar com as mesmas transformações das outras malhas.
+    // estrela-do-mar (estrela.obj): largura 0.35, girada e levada ao lugar como as outras malhas
     Material coral {{0.30, 0.12, 0.08}, {0.95, 0.45, 0.30}, {0.25, 0.25, 0.25}, 10}; coral.nome = "Coral";
     Mesh* estrela = scene.add(new Mesh("estrela_do_mar", coral));
     int nTri = loadOBJ(*estrela, findAsset("estrela.obj").c_str(), 0.35);
@@ -1375,38 +1289,34 @@ static void buildScene(Scene& scene) {
         okEstrela = false;
     }
 
-    // LUA: esfera que brilha sozinha (emissão), no céu ATRÁS DA CÂMERA (ainda no 1º octante).
-    //   Ela fica na direção (0.45, 0.65, 0.62) a partir do centro da cena, a 22 unidades,
-    //   e a luz DIRECIONAL abaixo é calculada a partir da posição dela: as sombras e os
-    //   brilhos vêm da lua. Ela não aparece nas vistas prontas; para vê-la, vire a câmera
-    //   na interface (ex.: Eye = (5, 3, 4) e At = (13, 12, 16)).
+    // lua: esfera que emite luz, no céu atrás da câmera (a 22 unidades do centro, ainda no 1º octante)
+    // a luz direcional é calculada a partir da posição dela; ela não aparece nas vistas prontas
+    // (para ver, vire a câmera: Eye = (5, 3, 4) e At = (13, 12, 16))
     Vec3 centroCena(5.0, 0.5, 5.0);
     Vec3 posLua = centroCena + normalize(Vec3(0.45, 0.65, 0.62)) * 22.0;
     Material luaMat {{0, 0, 0}, {0.05, 0.05, 0.05}, {0, 0, 0}, 1, {0.92, 0.93, 0.85}}; luaMat.nome = "Lua";
     Sphere* lua = scene.add(new Sphere("lua", posLua, 1.2, luaMat));
     lua->castsShadow = false;      // senão ela taparia a própria luz
 
-    // ---------------- LUZES ----------------
-    scene.ambient = Vec3(0.14, 0.15, 0.24);                                // AMBIENTE (noite azulada)
-    // DIRECIONAL = luz da lua: a direção vai da LUA até o centro da cena
+    // luzes
+    scene.ambient = Vec3(0.14, 0.15, 0.24);                                // ambiente (noite azulada)
+    // direcional: a luz da lua, a direção vai da lua até o centro da cena
     scene.lights.push_back(Light::directional(centroCena - posLua, {0.50, 0.55, 0.80}));
-    // PONTUAL = a lâmpada do farol (brilha para todos os lados)
+    // pontual: a lâmpada do farol
     scene.lights.push_back(Light::point({7.0, 5.0, 3.5}, {1.6, 1.3, 0.75}, 1.0, 0.0, 0.02));
-    // SPOT = o lampião, com chapéu, apontado reto para baixo (cone de luz no chão)
+    // spot: o lampião, apontado para baixo
     scene.lights.push_back(Light::spot({6.0, 2.25, 7.0}, {6.0, 0.5, 7.0}, {1.6, 1.05, 0.50},
                                        30, 50, 1.0, 0.0, 0.15));
     scene.lights.back().semSombra.push_back(poste);   // a lâmpada fica logo acima do poste: ele não tapa a própria luz
+    // farol e lampião: ao desligar a luz, a esfera dela apaga junto (ver shade); a lua não apaga
+    scene.lights[1].emissor = lampadaFarol;
+    scene.lights[2].emissor = lampiao;
 
 
     scene.updateBoxes();
 }
 
-// ============================================================
-// RELATORIO "REQUISITOS": numeros tirados da cena de verdade (nada escrito a mao).
-//  Responde o que o professor pode pedir e que antes so dava para ver abrindo o codigo:
-//  quantos materiais distintos, que tipos de objeto, quais luzes, texturas, malhas,
-//  espelhamento, primeiro octante, camera... Tudo e CONTADO agora, em cima da cena.
-// ============================================================
+// relatório dos requisitos: números tirados da cena de verdade
 static std::string fmt(const char* f, ...) {
     char b[600];
     va_list a; va_start(a, f); std::vsnprintf(b, sizeof(b), f, a); va_end(a);
@@ -1434,7 +1344,7 @@ static const char* nomeTextura(const Texture* t) {
 static bool vIgual(const Vec3& a, const Vec3& b) {
     return std::fabs(a.x - b.x) < 1e-9 && std::fabs(a.y - b.y) < 1e-9 && std::fabs(a.z - b.z) < 1e-9;
 }
-// Dois materiais sao o MESMO se todos os coeficientes (e a textura) forem iguais.
+// dois materiais são iguais se todos os coeficientes (e a textura) forem iguais
 static bool mesmoMat(const Material& a, const Material& b) {
     return vIgual(a.ka, b.ka) && vIgual(a.kd, b.kd) && vIgual(a.ks, b.ks) && vIgual(a.ke, b.ke) &&
            std::fabs(a.shininess - b.shininess) < 1e-9 && std::fabs(a.kr - b.kr) < 1e-9 && a.tex == b.tex;
@@ -1442,7 +1352,7 @@ static bool mesmoMat(const Material& a, const Material& b) {
 
 struct GrupoMat { Material m; std::vector<const Object*> usos; };
 
-// Junta os objetos que usam o mesmo material: o tamanho da lista = quantos materiais DISTINTOS existem.
+// agrupa os objetos pelo material: o tamanho da lista é o número de materiais distintos
 static std::vector<GrupoMat> agruparMateriais(const Scene& s) {
     std::vector<GrupoMat> g;
     for (const auto& up : s.objects) {
@@ -1454,7 +1364,7 @@ static std::vector<GrupoMat> agruparMateriais(const Scene& s) {
     return g;
 }
 
-static double det3(const Mat4& M) {          // determinante da parte 3x3: NEGATIVO = a matriz espelha
+static double det3(const Mat4& M) {          // determinante da parte 3x3: negativo = a matriz espelha
     return M.m[0][0] * (M.m[1][1] * M.m[2][2] - M.m[1][2] * M.m[2][1])
          - M.m[0][1] * (M.m[1][0] * M.m[2][2] - M.m[1][2] * M.m[2][0])
          + M.m[0][2] * (M.m[1][0] * M.m[2][1] - M.m[1][1] * M.m[2][0]);
@@ -1462,10 +1372,7 @@ static double det3(const Mat4& M) {          // determinante da parte 3x3: NEGAT
 
 
 
-// ------------------------------------------------------------
-// INFO DO OBJETO (quadro no alto da coluna do meio): so o que importa para o professor.
-// Sem objeto selecionado, mostra quantos materiais distintos a cena tem.
-// ------------------------------------------------------------
+// quadro de info do objeto selecionado (sem seleção, mostra quantos materiais distintos a cena tem)
 static std::string v3c(const Vec3& a) { return fmt("(%.2f, %.2f, %.2f)", a.x, a.y, a.z); }
 
 static std::string infoCena(const Scene& s) {
@@ -1494,9 +1401,7 @@ static std::string infoObjeto(const Object* o, const Scene& s) {
     return r + extra;
 }
 
-// ------------------------------------------------------------
-// Cameras prontas (mesmos valores de projecoes.cpp)
-// ------------------------------------------------------------
+// câmeras prontas (mesmos valores de projecoes.cpp)
 static const char* presetNames[8] = {
     "Perspectiva", "Zoom out", "Zoom in", "1 ponto de fuga",
     "2 pontos de fuga", "3 pontos de fuga", "Ortografica", "Obliqua"};
@@ -1505,43 +1410,40 @@ static Camera makePreset(int id) {
     // 1) Perspectiva "normal"
     Camera persp;
 
-    // 2) ZOOM OUT: janela MAIOR -> campo de visão maior -> a cena parece mais longe
+    // 2) zoom out: janela maior -> campo de visão maior
     Camera zoomOut = persp;
     zoomOut.xmin = -4.4; zoomOut.xmax = 4.4; zoomOut.ymin = -4.4; zoomOut.ymax = 4.4;
 
-    // 3) ZOOM IN: janela MENOR (e deslocada para o farol) -> campo de visão menor -> cena "mais perto"
+    // 3) zoom in: janela menor (deslocada para o farol)
     Camera zoomIn = persp;
     zoomIn.xmin = -0.3; zoomIn.xmax = 1.9; zoomIn.ymin = -0.5; zoomIn.ymax = 1.7;
 
-    // 4) UM ponto de fuga: câmera olhando EXATAMENTE ao longo do eixo z (at tem o mesmo x e y do eye).
-    //    As linhas paralelas a z convergem; as de x e de y continuam paralelas.
+    // 4) um ponto de fuga: câmera olhando ao longo do eixo z (at com o mesmo x e y do eye)
     Camera vp1;
     vp1.eye = {5, 3.5, 16}; vp1.at = {5, 3.5, 4};
-    // janela ASSIMÉTRICA: desce a janela (ymin/ymax) para enquadrar o chão sem inclinar a câmera
+    // janela assimétrica: desce a janela para enquadrar o chão sem inclinar a câmera
     vp1.xmin = -3.7; vp1.xmax = 3.7; vp1.ymin = -4.25; vp1.ymax = 3.15;
 
-    // 5) DOIS pontos de fuga: câmera na horizontal (sem inclinar para baixo), mas girada em Y.
-    //    Linhas de x e de z convergem; as verticais (y) continuam paralelas.
+    // 5) dois pontos de fuga: câmera na horizontal, girada em Y
     Camera vp2;
     vp2.eye = {12.5, 3.5, 16}; vp2.at = {5, 3.5, 4};
     vp2.xmin = -3.25; vp2.xmax = 2.35; vp2.ymin = -3.3; vp2.ymax = 2.3;
 
-    // 6) TRÊS pontos de fuga: câmera girada em Y E inclinada para baixo. x, y e z convergem.
+    // 6) três pontos de fuga: câmera girada em Y e inclinada para baixo
     Camera vp3;
     vp3.eye = {13, 10, 15}; vp3.at = {5, 1.5, 4};
     vp3.xmin = -2.6; vp3.xmax = 2.0; vp3.ymin = -2.63; vp3.ymax = 1.97;
 
-    // 7) ORTOGRÁFICA: raios paralelos e perpendiculares à janela (janela em unidades do mundo)
+    // 7) ortográfica (janela em unidades do mundo)
     Camera ortho = persp;
     ortho.proj = ORTHOGRAPHIC;
     ortho.xmin = -5.0; ortho.xmax = 5.0; ortho.ymin = -5.0; ortho.ymax = 5.0;
 
-    // 8) OBLÍQUA (cabinet): vista de frente (as faces voltadas para a câmera aparecem sem deformar)
-    //    e a profundidade "foge" a 45 graus, reduzida pela metade.
+    // 8) oblíqua (cabinet): vista de frente, com a profundidade a 45° e pela metade
     Camera obliq;
     obliq.proj = OBLIQUE;
     obliq.eye = {5, 3.5, 16}; obliq.at = {5, 3.5, 4};
-    // janela deslocada para a direita e para cima, porque a profundidade empurra os objetos nessa direção
+    // janela deslocada para a direita e para cima, porque a profundidade empurra os objetos para lá
     obliq.xmin = -2.5; obliq.xmax = 10.5; obliq.ymin = -3.1; obliq.ymax = 9.9;
     obliq.obliqueAngle = 45; obliq.obliqueScale = 0.5;
 
@@ -1558,11 +1460,7 @@ static Camera makePreset(int id) {
     }
 }
 
-// ------------------------------------------------------------
-// PICK (requisito 5.1): dado um pixel clicado, descobre qual objeto esta ali.
-//  Dispara o MESMO raio que o render dispararia para aquele pixel e
-//  devolve o objeto mais proximo que o raio acerta (ou nullptr se nao acertou nada).
-// ------------------------------------------------------------
+// pick (req. 5.1): dispara o mesmo raio do render naquele pixel e devolve o objeto mais próximo
 static Object* pickObject(const Scene& s, const Camera& camPrepared, int px, int py, int W, int H) {
     Ray ray = camPrepared.rayForPixel(px, py, W, H);
     Hit hit;
@@ -1570,9 +1468,7 @@ static Object* pickObject(const Scene& s, const Camera& camPrepared, int px, int
     return const_cast<Object*>(hit.obj);
 }
 
-// ------------------------------------------------------------
-// Estado da janela
-// ------------------------------------------------------------
+// estado da janela
 static const int IW = 500, IH = 500;       // tamanho da imagem renderizada (500 x 500)
 static const int IMGX = 5, IMGY = 5;       // posicao da imagem dentro da janela
 
@@ -1592,15 +1488,15 @@ enum { ID_INFO = 50, ID_SLIDER = 100, ID_PRESET = 200, ID_MOVE = 300, ID_CLEAR =
        ID_OBJ = 600, ID_REF = 640, ID_SHOWL = 641, ID_RESET = 650, ID_MAT = 660, ID_TAB = 620, ID_LCOMBO = 630, ID_LAPPLY = 631, ID_LHALF = 632, ID_LDBL = 633,
        ID_TIMER_FULL = 400, ID_TIMER_PREV = 401, ID_EDIT = 500 };
 
-// ---- Camera avancada: campos de texto (Eye, At, Up, d, janela, projecao, obliqua) ----
+// câmera avançada: campos de texto (Eye, At, Up, d, janela, projeção, oblíqua)
 static HWND hEdEye[3], hEdAt[3], hEdUp[3], hEdD, hEdWin[4], hRad[3], hEdObAng, hEdObSc;
 static HWND hEdStepMove, hEdStepRot;
-// Paineis da coluna direita (Camera / Objeto / Luzes): cada controle criado entra em gPanel[k]
+// painéis da coluna direita (Camera / Objeto / Luzes)
 static std::vector<HWND> gAll, gPanel[3];
 static HWND hTab[3];
 static HWND hObjPos[3], hObjCol[3], hObjSc[3], hObjAx[3], hObjPiv[3], hObjAng, hObjSh[6], hMirP[3], hMirN[3];
 static HWND hLCombo, hLPos[3], hLDir[3], hLCol[3];
-static HWND hRefX, hRefY, hRefZ, hRefTyped;   // PONTO DE REFERENCIA das transformacoes (3 listas + caixa "ponto digitado")
+static HWND hRefX, hRefY, hRefZ, hRefTyped;   // ponto DE referencia das transformacoes (3 listas + caixa "ponto digitado")
 static HWND hShDeg, hShCombo, hShAng;                              // cisalhamento: caixa "em graus" (fator = tan do angulo)
 static HWND hLCone[2], hLAtt[3], hShowL;        // spot: cone interno/externo | atenuacao a b c | "mostrar luzes na imagem"
 static Vec3 gAmbSave;                           // luz ambiente guardada enquanto a caixa "Ambiente" esta desligada
@@ -1612,7 +1508,7 @@ static void fillLightPanel();      // passo dos botoes de mover (unidades) e de 
 static HWND hAdv[16];                       // todos os campos de texto, na ordem do TAB
 static int nAdv = 0;
 
-// Camera pronta para uso (evita casos que dariam divisao por zero)
+// câmera pronta para uso (evita divisão por zero)
 static Camera prepCamera() {
     Camera c = gCam;
     if (length(c.eye - c.at) < 1e-3) c.eye = c.at + Vec3(0, 0, 1);
@@ -1627,11 +1523,7 @@ static uint32_t toPixel(const Vec3& c) {
     return (b(c.x) << 16) | (b(c.y) << 8) | b(c.z);
 }
 
-// ------------------------------------------------------------
-// RENDER EM PARALELO: divide as linhas da imagem entre todos os núcleos do processador,
-// usando threads do próprio Windows (não precisa de OpenMP nem de DLL extra).
-// Cada thread pega a próxima linha livre (contador atômico) até acabarem as linhas.
-// ------------------------------------------------------------
+// render em paralelo: as linhas são divididas entre as threads do Windows (contador atômico)
 struct RowJob {
     void (*fn)(int row, void* ctx);   // o que fazer com cada linha
     void* ctx;
@@ -1674,9 +1566,7 @@ static void parallelRows(int rows, int step, void (*fn)(int, void*), void* ctx) 
     for (int k = 0; k < created; k++) CloseHandle(th[k]);
 }
 
-// Renderiza a imagem. step = 1 -> completo (500x500).
-// step = 2 -> previa rapida em blocos de 2x2 (usada enquanto o slider esta sendo arrastado;
-//             a imagem completa vem quando o slider e solto).
+// renderiza a imagem; step = 2 faz uma prévia rápida em blocos 2x2 (enquanto o slider é arrastado)
 struct FrameCtx { Camera cam; int step; };
 
 static void renderFrameRow(int j, void* p) {
@@ -1710,11 +1600,8 @@ static void updateInfo(const char* extra = nullptr) {
     if (!extra) { fillObjPanel(); fillMatPanel(); }
 }
 
-// ------------------------------------------------------------
-// CAMERA AVANCADA (requisitos 2.1 e 2.2): Eye, At, Up, distancia focal d, os 4 limites
-// da janela (xmin, xmax, ymin, ymax), tipo de projecao e parametros da obliqua.
-// Os campos de texto mostram sempre a camera atual; "Aplicar" (ou Enter) le os campos.
-// ------------------------------------------------------------
+// câmera avançada (req. 2.1 e 2.2): Eye, At, Up, d, janela e projeção.
+// os campos mostram a câmera atual; "Aplicar" (ou Enter) lê os campos
 static void syncAdvanced();
 
 static void setNum(HWND h, double v) {
@@ -1735,7 +1622,7 @@ static bool getNum(HWND h, double& out) {
     return *end == 0;
 }
 
-// Camera -> campos de texto
+// câmera -> campos de texto
 static void syncAdvanced() {
     for (int k = 0; k < 3; k++) {
         setNum(hEdEye[k], k == 0 ? gCam.eye.x : k == 1 ? gCam.eye.y : gCam.eye.z);
@@ -1751,7 +1638,7 @@ static void syncAdvanced() {
         SendMessage(hRad[k], BM_SETCHECK, (int)gCam.proj == k ? BST_CHECKED : BST_UNCHECKED, 0);
 }
 
-// Campos de texto -> camera (so muda se TODOS os valores forem validos)
+// campos de texto -> câmera (só muda se todos os valores forem válidos)
 static void applyAdvanced() {
     double e[3], a[3], u[3], d, w[4], ang, sc;
     bool ok = true;
@@ -1777,14 +1664,37 @@ static void applyAdvanced() {
 }
 
 
-// ------------------------------------------------------------
-// PAINEL OBJETO: posicao, cor e transformacoes do objeto selecionado (pick), tudo digitado.
-// Cada acao e UMA matriz 4x4 aplicada por cima das anteriores (Object::apply):
-//   Ir para = T(destino - centro) | Escala = T(c) S T(-c) | Eixo = T(c) Rquat T(-c)
-//   Cisalhamento = T(c) H T(-c)   | Espelho = reflexao pelo plano (ponto, normal)
-// ------------------------------------------------------------
-// RESETAR TUDO: refaz a cena do zero (buildScene), volta a camera e as luzes ao inicio e solta a selecao.
-// Objetos carregados com "Carregar .obj..." tambem somem, porque a cena inteira e reconstruida.
+// painel objeto: cada ação é uma matriz 4x4 aplicada por cima das anteriores (Object::apply)
+// escala, giro e cisalhamento usam T(c) * X * T(-c); o espelho é a reflexão no plano
+// volta os campos da aba Objeto aos valores de quando o programa abre
+static void resetCamposObjeto() {
+    auto txt = [](HWND* h, int n, const char* const* t) { for (int k = 0; k < n; k++) SetWindowTextA(h[k], t[k]); };
+    const char* vazio[3] = {"", "", ""}, *um[3] = {"1", "1", "1"}, *eixo[3] = {"0", "1", "0"};
+    const char* zeros[6] = {"0", "0", "0", "0", "0", "0"};
+    const char* mp0[3] = {"5", "0.5", "5"}, *mn0[3] = {"1", "0", "0"};
+    txt(hObjPos, 3, vazio);                 // posicao do centro: vazia ate escolher um objeto
+    txt(hObjCol, 3, vazio);
+    txt(hObjSc, 3, um);
+    txt(hObjAx, 3, eixo);
+    SetWindowTextA(hObjAng, "30");
+    SendMessage(hRefX, CB_SETCURSEL, 1, 0);  // ponto de referencia padrao: x centro, y base, z centro
+    SendMessage(hRefY, CB_SETCURSEL, 0, 0);
+    SendMessage(hRefZ, CB_SETCURSEL, 1, 0);
+    SendMessage(hRefTyped, BM_SETCHECK, BST_UNCHECKED, 0);
+    txt(hObjPiv, 3, vazio);
+    SendMessage(hShDeg, BM_SETCHECK, BST_UNCHECKED, 0);          // cisalhamento: fatores, sem "em graus"
+    txt(hObjSh, 6, zeros);
+    SendMessage(hShCombo, CB_SETCURSEL, 0, 0);
+    SetWindowTextA(hShAng, "30");
+    EnableWindow(hShCombo, FALSE); EnableWindow(hShAng, FALSE);
+    for (int k = 0; k < 6; k++) EnableWindow(hObjSh[k], TRUE);
+    txt(hMirP, 3, mp0);                     // espelho: ponto e normal do plano
+    txt(hMirN, 3, mn0);
+    SetWindowTextA(hEdStepMove, "0.25");     // passos dos botoes de mover e girar
+    SetWindowTextA(hEdStepRot, "15");
+}
+
+// resetar tudo: refaz a cena (buildScene), a câmera e as luzes e solta a seleção
 static void resetAll() {
     if (MessageBoxA(hMain, "Resetar o projeto inteiro (objetos, cores, luzes e camera)?", "Resetar tudo",
                     MB_YESNO | MB_ICONQUESTION) != IDYES) return;
@@ -1793,6 +1703,7 @@ static void resetAll() {
     buildScene(gScene);                  // mesma construcao do inicio do programa
     for (int k = 0; k < 4; k++) SendMessage(hChk[k], BM_SETCHECK, BST_CHECKED, 0);
     gAmbOff = false;
+    resetCamposObjeto();                 // campos da aba Objeto (espelho, normal do plano, centro, escala...)
     gCam = Camera();                     // camera padrao
     gCx = (gCam.xmin + gCam.xmax) / 2; gCy = (gCam.ymin + gCam.ymax) / 2;
     gHalf = (gCam.xmax - gCam.xmin) / 2;
@@ -1821,11 +1732,7 @@ static void fillObjPanel() {
     setVec(hObjCol, 3, w);
 }
 
-// ------------------------------------------------------------
-// LUZES LIGADAS AOS OBJETOS: a esfera "lua" e a fonte direcional, a "lampada" e a luz pontual do farol
-// e o "lampiao" e o spot. Mover a esfera (botoes X+, "Ir para"...) move a luz de verdade, e mudar a luz
-// na aba Luzes move a esfera. Assim a sombra muda quando voce mexe no "sol" ou na lampada.
-// ------------------------------------------------------------
+// luzes ligadas aos objetos: mover a esfera (lua, lampada, lampiao) move a luz, e mudar a luz na aba Luzes move a esfera
 static const Vec3 kCentroCena(5.0, 0.5, 5.0);        // para onde a luz direcional aponta (centro da cena)
 
 static Object* achaObj(const char* nome) {
@@ -1853,19 +1760,16 @@ static void syncLights() {
         if (!centroDe(achaObj(esferaDaLuz(L)), c)) continue;
         if (L.type == Light::LIGHT_DIRECTIONAL) {
             Vec3 d = kCentroCena - c;
-            if (length(d) > 1e-6) L.dir = normalize(d);       // direcional: so a DIRECAO importa
+            if (length(d) > 1e-6) L.dir = normalize(d);       // direcional: so a direcao importa
         } else {
             L.pos = c;
         }
     }
 }
 
-// PONTO DE REFERENCIA das transformacoes (escala, giro e cisalhamento): o ponto que FICA PARADO.
-//   Cada eixo escolhe uma posicao na caixa do objeto: minimo, centro ou maximo (listas X, Y, Z).
-//   Ex.: Y = "base" -> o objeto cresce so para cima; X = "esquerda" -> estica so para a direita.
-//   Padrao: X centro, Y base, Z centro (o objeto fica apoiado no chao).
-//   Ou, com a caixa "Usar o ponto digitado" marcada, vale o ponto dos campos px py pz.
-// Matriz final = T(ref) * Transformacao * T(-ref), feita por around().
+// ponto de referência (o que fica parado) para escala, giro e cisalhamento:
+// cada eixo usa o mínimo, o centro ou o máximo da caixa do objeto (padrão: x centro, y base, z centro)
+// ou o ponto digitado. Matriz final = T(ref) * X * T(-ref), feita por around()
 static bool refPoint(const Vec3& lo, const Vec3& hi, Vec3& out) {
     if (SendMessage(hRefTyped, BM_GETCHECK, 0, 0) == BST_CHECKED) {
         double pv[3];
@@ -1881,10 +1785,8 @@ static bool refPoint(const Vec3& lo, const Vec3& hi, Vec3& out) {
     return true;
 }
 
-// PIVO DOS GIROS: o ponto de referencia e calculado UMA vez (na caixa do objeto como ele esta) e fica guardado enquanto voce so
-// gira o mesmo objeto com a mesma escolha. Sem isso, cada clique recalculava o pivo na caixa ja girada ("base" e "centro" da caixa
-// mudam a cada giro) e o objeto saia andando: 24 giros de 15 graus nao voltavam ao lugar. Qualquer outra acao (mover, escalar,
-// cisalhar, espelhar, ir para) apaga a memoria do pivo.
+// pivô dos giros: calculado uma vez e guardado enquanto o mesmo objeto é girado com a mesma escolha
+// (senão cada giro recalculava na caixa já girada e o objeto saía andando). Qualquer outra ação apaga o pivô.
 static Vec3 gPivPt;
 static int gPivKey = -1;
 static bool refPointGiro(const Vec3& lo, const Vec3& hi, Vec3& out) {
@@ -1906,11 +1808,11 @@ static void objectAction(int k) {
     double v[6], w[3];
     const char* bad = "Valores invalidos:\ndigite apenas numeros.";
     switch (k) {
-    case 0:                                                    // IR PARA: leva o centro ate (x, y, z)
+    case 0:                                                    // IR para: leva o centro ate (x, y, z)
         if (!getVec(hObjPos, 3, v)) { updateInfo(bad); return; }
         gSelObj->apply(translation(Vec3(v[0] - c.x, v[1] - c.y, v[2] - c.z)));
         break;
-    case 1: {                                                  // COR (kd = cor; ka = 40% dela; tira a textura)
+    case 1: {                                                  // cor (kd = cor; ka = 40% dela; tira a textura)
         if (!getVec(hObjCol, 3, v) || v[0] < 0 || v[1] < 0 || v[2] < 0 || v[0] > 1 || v[1] > 1 || v[2] > 1) {
             updateInfo("Cor invalida: R, G e B entre 0 e 1."); return;
         }
@@ -1918,7 +1820,7 @@ static void objectAction(int k) {
         m.kd = Vec3(v[0], v[1], v[2]); m.ka = m.kd * 0.4; m.tex = nullptr; m.nome = "Cor personalizada";
         break;
     }
-    case 2: {                                                  // ESCALA em torno do PONTO DE REFERENCIA
+    case 2: {                                                  // escala em torno do ponto DE referencia
         if (!getVec(hObjSc, 3, v)) { updateInfo(bad); return; }
         if (v[0] == 0 || v[1] == 0 || v[2] == 0) { updateInfo("Escala nao pode ser 0."); return; }
         Vec3 ref;
@@ -1926,20 +1828,20 @@ static void objectAction(int k) {
         gSelObj->apply(around(scaling(Vec3(v[0], v[1], v[2])), ref));
         break;
     }
-    case 3: {                                                  // ROTACAO por EIXO ARBITRARIO (quaternio)
+    case 3: {                                                  // rotacao por eixo arbitrario (quaternio)
         double ang;
         if (!getVec(hObjAx, 3, v) || !getNum(hObjAng, ang)) { updateInfo(bad); return; }
         Vec3 ax(v[0], v[1], v[2]);
         if (length(ax) < 1e-9) { updateInfo("O eixo nao pode ser (0,0,0)."); return; }
-        // O eixo passa pelo PONTO DE REFERENCIA (a "dobradica"): base, centro ou ponto digitado.
+        // o eixo passa pelo ponto de referência (a "dobradiça")
         Vec3 pivo;
         if (!refPointGiro(lo, hi, pivo)) return;
         gSelObj->apply(around(Quat::fromAxisAngle(normalize(ax), ang).toMatrix(), pivo));
         break;
     }
-    case 4: {                                                  // CISALHAMENTO em torno do PONTO DE REFERENCIA
+    case 4: {                                                  // cisalhamento em torno do ponto DE referencia
         if (!getVec(hObjSh, 6, v)) { updateInfo(bad); return; }
-        if (SendMessage(hShDeg, BM_GETCHECK, 0, 0) == BST_CHECKED) {   // modo GRAUS: um so cisalhamento, fator = tan(angulo)
+        if (SendMessage(hShDeg, BM_GETCHECK, 0, 0) == BST_CHECKED) {   // modo graus: um so cisalhamento, fator = tan(angulo)
             double ang;
             if (!getNum(hShAng, ang)) { updateInfo("Digite o angulo em graus (so numero)."); return; }
             if (ang <= -89.99 || ang >= 89.99) { updateInfo("Cisalhamento em graus: angulo entre\n-89.99 e 89.99 (tan de 90 nao existe)."); return; }
@@ -1953,7 +1855,7 @@ static void objectAction(int k) {
         gSelObj->apply(around(shearing(v[0], v[1], v[2], v[3], v[4], v[5]), ref));
         break;
     }
-    default: {                                                 // ESPELHO pelo plano (ponto, normal)
+    default: {                                                 // espelho pelo plano (ponto, normal)
         if (!getVec(hMirP, 3, v) || !getVec(hMirN, 3, w)) { updateInfo(bad); return; }
         Vec3 n(w[0], w[1], w[2]);
         if (length(n) < 1e-9) { updateInfo("A normal do plano nao pode ser 0."); return; }
@@ -1968,10 +1870,7 @@ static void objectAction(int k) {
     renderFrame(1);
 }
 
-// ------------------------------------------------------------
-// PAINEL LUZES: ambiente, direcional (lua), pontual (farol) e spot (lampiao).
-// Cor = intensidade (R G B); posicao / direcao conforme o tipo.
-// ------------------------------------------------------------
+// painel luzes: ambiente, direcional (lua), pontual (farol) e spot (lampião)
 static void fillLightPanel() {
     int s = (int)SendMessage(hLCombo, CB_GETCURSEL, 0, 0);
     if (s < 0) s = 0;
@@ -2022,8 +1921,7 @@ static void lightAction(int what) {                           // 0 = aplicar, 1 
         double p[3], d[3];
         bool luaPorPosicao = false;
         if (L.type == Light::LIGHT_DIRECTIONAL) {
-            // LUA: voce pode digitar a POSICAO da lua (a direcao vira "da lua ate o centro da cena")
-            // ou a DIRECAO (a lua vai para o lado de onde a luz vem). Vale o campo que voce mudou.
+            // lua: vale o campo que você mudou, a posição (a direção vira lua -> centro da cena) ou a direção
             if (!getVec(hLPos, 3, p)) { updateInfo("Posicao invalida: digite 3 numeros."); return; }
             Vec3 np(p[0], p[1], p[2]), cl;
             if (!centroDe(achaObj("lua"), cl)) cl = kCentroCena - L.dir * 22.0;
@@ -2050,7 +1948,7 @@ static void lightAction(int what) {                           // 0 = aplicar, 1 
                 moveCentroPara("lua", kCentroCena - L.dir * dist);
             }
         }
-        if (L.type == Light::LIGHT_SPOT) {                        // FOCO: cone interno (luz cheia) e externo (luz zero)
+        if (L.type == Light::LIGHT_SPOT) {                        // foco: cone interno (luz cheia) e externo (luz zero)
             double ci, ce;
             if (!getNum(hLCone[0], ci) || !getNum(hLCone[1], ce) || ci < 0 || ce > 89 || ci >= ce) {
                 updateInfo("Cone invalido: interno < externo,\nentre 0 e 89 graus."); return;
@@ -2072,12 +1970,8 @@ static void lightAction(int what) {                           // 0 = aplicar, 1 
     renderFrame(1);
 }
 
-// ------------------------------------------------------------
-// PAINEL MATERIAL: todos os parametros de brilho/cor do objeto selecionado (modelo de Phong):
-//   ka = ambiente | kd = difuso | ks = especular | n = brilho (shininess) | ke = emissao (luz propria) | kr = reflexao
-// shade(): cor = ke + ka*ambiente + soma das luzes (kd*N.L + ks*(R.V)^n). ke = 0 apaga a luz propria do objeto.
-// A lista permite escolher qualquer objeto pelo nome (inclusive a lua, que fica fora da imagem e nao da para clicar).
-// ------------------------------------------------------------
+// painel material (Phong): ka ambiente, kd difuso, ks especular, n brilho, ke emissão, kr reflexão
+// cor = ke + ka*ambiente + soma das luzes; a lista escolhe qualquer objeto pelo nome (inclusive a lua)
 static void fillMatPanel() {
     if (!hMatList) return;
     SendMessage(hMatList, CB_RESETCONTENT, 0, 0);
@@ -2137,11 +2031,7 @@ static void showPanel(int k) {
     if (k == 2) fillLightPanel();
 }
 
-// ------------------------------------------------------------
-// CAMERA PELO TECLADO (fluida): segurar a tecla repete; cada passo mostra uma previa rapida
-// (renderFrame(2)) e a imagem completa sai 0,25 s depois da ultima tecla.
-//   setas: andar (frente/tras/lados) | PgUp/PgDn: subir/descer | A/D: girar | W/S: olhar cima/baixo
-// ------------------------------------------------------------
+// câmera pelo teclado: cada tecla mostra uma prévia e a imagem completa sai 0,25 s depois da última
 static Vec3 rotAround(Vec3 v, Vec3 axis, double deg) {        // formula de Rodrigues
     double a = deg * PI / 180, c = std::cos(a), s = std::sin(a);
     return v * c + cross(axis, v) * s + axis * (dot(axis, v) * (1 - c));
@@ -2210,7 +2100,7 @@ static void createControls() {
     const char* rt[6] = {"Rx-", "Rx+", "Ry-", "Ry+", "Rz-", "Rz+"};
     for (int k = 0; k < 6; k++) mk("BUTTON", rt[k], BS_PUSHBUTTON, x0 + k * 38, 154, 34, 24, ID_ROT + k);
 
-    // Passos dos botoes acima: voce escolhe quanto o objeto anda (unidades do MUNDO) e quanto gira (graus)
+    // passos dos botões de mover (unidades do mundo) e girar (graus)
     mk("STATIC", "Mover (unid.):", SS_LEFT, x0, 188, 72, 16, 0);
     hEdStepMove = mk("EDIT", "0.25", WS_BORDER | ES_AUTOHSCROLL, x0 + 74, 185, 46, 20, ID_STEP);
     mk("STATIC", "Girar (graus):", SS_LEFT, x0 + 140, 188, 76, 16, 0);
@@ -2230,9 +2120,8 @@ static void createControls() {
     mk("BUTTON", "Salvar imagem", BS_PUSHBUTTON, x0, 416, 136, 26, ID_SAVE);
     mk("BUTTON", "Carregar .obj...", BS_PUSHBUTTON, x0 + 142, 416, 138, 26, ID_LOADOBJ);
 
-    // ---- 2a coluna: CAMERA AVANCADA (campos de texto) ----
-    //   Digite os valores, use TAB para pular de campo e ENTER (ou o botao Aplicar) para gerar a imagem.
-    // Abas do painel da direita
+    // 2ª coluna: câmera avançada (TAB pula de campo, Enter aplica)
+    // abas do painel da direita
     mk("BUTTON", "Resetar tudo (cena, luzes e camera)", BS_PUSHBUTTON, x0, 504, pw, 26, ID_RESET);
     mk("STATIC", "Painel da direita (editar):", 0, x0, 452, pw, 16, 0);
     const char* tn[3] = {"Camera", "Objeto", "Luzes"};
@@ -2286,7 +2175,7 @@ static void createControls() {
     auto Ed = [&](int x, int y, int w, const char* t) { return mk("EDIT", t, WS_BORDER | ES_AUTOHSCROLL, x, y, w, 20, 0); };
     auto Bt = [&](const char* t, int x, int y, int w, int id) { mk("BUTTON", t, BS_PUSHBUTTON, x, y, w, 22, id); };
 
-    // ---- Painel OBJETO ----
+    // painel objeto
     size_t s1 = gAll.size();
     Lb("OBJETO selecionado (clique nele na imagem):", x1, 5, 290);
     Lb("Posicao do centro (x y z):", x1, 28, 200);
@@ -2304,7 +2193,7 @@ static void createControls() {
     Lb("angulo (graus):", x1, 200, 90);
     hObjAng = Ed(x1 + 95, 197, 62, "30");
     Bt("Girar", x1 + 204, 197, 80, ID_OBJ + 3);
-    // PONTO DE REFERENCIA (o que fica parado): vale para escala, giro (eixo arbitrario e Rx/Ry/Rz) e cisalhamento
+    // ponto de referência (o que fica parado)
     Lb("Ponto de referencia (o que fica parado):", x1, 226, 288);
     auto Cb = [&](int x, const char* a0, const char* a1, const char* a2, int sel) {
         HWND h = mk("COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL, x, 244, 94, 110, ID_REF);
@@ -2322,7 +2211,7 @@ static void createControls() {
     for (int k = 0; k < 3; k++) hObjSh[k] = Ed(x1 + k * 66, 332, 62, "0");
     for (int k = 0; k < 3; k++) hObjSh[3 + k] = Ed(x1 + k * 66, 356, 62, "0");
     Bt("Cisalhar", x1 + 204, 355, 80, ID_OBJ + 4);
-    // "em graus": libera esta linha (escolhe QUAL cisalhamento e o angulo) e trava os 6 campos de fator acima
+    // "em graus": libera esta linha e trava os 6 campos de fator
     hShCombo = mk("COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL, x1, 384, 196, 200, ID_MAT + 6);
     const char* shn[6] = {"x conforme y  (xy)", "x conforme z  (xz)", "y conforme x  (yx)", "y conforme z  (yz)", "z conforme x  (zx)", "z conforme y  (zy)"};
     for (int k = 0; k < 6; k++) SendMessageA(hShCombo, CB_ADDSTRING, 0, (LPARAM)shn[k]);
@@ -2337,7 +2226,7 @@ static void createControls() {
     for (int k = 0; k < 3; k++) hMirN[k] = Ed(x1 + k * 66, 472, 62, mn0[k]);
     Bt("Espelhar", x1 + 204, 471, 80, ID_OBJ + 5);
     Lb("Elas se acumulam; para voltar: Resetar tudo.", x1, 500, 288);
-    // MATERIAL deste objeto (so ele muda): ka, kd, ks, ke (R G B), brilho n e reflexao kr
+    // material deste objeto
     const int my = 522;
     Lb("MATERIAL (so deste objeto):", x1, my, 170);
     hMatDest = mk("BUTTON", "Destacar", BS_AUTOCHECKBOX, x1 + 178, my - 2, 110, 20, ID_MAT + 4);
@@ -2359,7 +2248,7 @@ static void createControls() {
     Bt("ke = 0", x1 + 214, my + 163, 70, ID_MAT + 1);
     gPanel[1].assign(gAll.begin() + s1, gAll.end());
 
-    // ---- Painel LUZES ----
+    // painel luzes
     size_t s2 = gAll.size();
     Lb("LUZES (escolha a luz e edite):", x1, 5, 290);
     hLCombo = mk("COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL, x1, 24, 200, 140, ID_LCOMBO);
@@ -2414,11 +2303,7 @@ static void saveCurrent() {
     updateInfo("Imagem 500x500 salva em\nsaida_gui.bmp");
 }
 
-// ------------------------------------------------------------
-// Botao "Carregar .obj...": escolhe um arquivo, cria uma malha com ele e coloca
-// no meio da cena (1.5 de tamanho, apoiado no chao). O modelo ja fica selecionado,
-// entao da para move-lo com os botoes X-/X+/... como qualquer objeto.
-// ------------------------------------------------------------
+// botão "Carregar .obj...": cria uma malha com o arquivo (tamanho 1.5), no meio da cena e já selecionada
 static void loadObjFromDialog() {
     char file[MAX_PATH] = "";
     OPENFILENAMEA ofn;
@@ -2451,13 +2336,8 @@ static void loadObjFromDialog() {
     renderFrame(1);
 }
 
-// ------------------------------------------------------------
-// RAIOS DE LUZ NA IMAGEM (caixa "Mostrar a direcao da luz escolhida na imagem" da aba Luzes): raios de verdade, lancados
-//   com a mesma interseccao do ray caster; cada reta vai da luz ate o primeiro objeto que a bloqueia.
-//   lua = raios paralelos | farol = raios para todos os lados | lampiao = raios dentro do cone
-// So desenha por cima da imagem; nao muda a imagem renderizada nem o arquivo salvo.
-// ------------------------------------------------------------
-// Ponto 3D -> pixel da imagem (a mesma geometria de Camera::rayForPixel, ao contrario).
+// retas de luz na imagem (caixa "Mostrar a direção da luz" da aba Luzes): só desenha por cima, não muda a imagem
+// ponto 3D -> pixel (a mesma geometria do Camera::rayForPixel ao contrário)
 static bool projetar(const Camera& c, const Vec3& p, double& pxl, double& pyl) {
     Vec3 q = p - c.eye;
     double xe = dot(q, c.u), ye = dot(q, c.v), t = -dot(q, c.w);      // t = profundidade na frente da camera
@@ -2479,7 +2359,7 @@ static bool projetar(const Camera& c, const Vec3& p, double& pxl, double& pyl) {
     return true;
 }
 
-// Linha 3D com recorte no plano da camera: se uma ponta esta atras da camera, corta e desenha o resto.
+// linha 3D recortada no plano da câmera (se uma ponta fica atrás da câmera, corta)
 static void linha3D(HDC dc, const Camera& c, Vec3 a, Vec3 b) {
     if (c.proj == PERSPECTIVE) {
         double ta = -dot(a - c.eye, c.w), tb = -dot(b - c.eye, c.w), perto = 0.05;
@@ -2498,8 +2378,7 @@ static void rotulo3D(HDC dc, const Camera& c, const Vec3& p, const char* txt) {
     if (projetar(c, p, x, y)) TextOutA(dc, IMGX + (int)x + 8, IMGY + (int)y - 18, txt, (int)std::strlen(txt));
 }
 
-// Lanca UM raio de luz de verdade: devolve ate onde ele chega (primeiro objeto que bloqueia a luz).
-// Mesma regra da sombra: objetos com castsShadow = false (lampadas, lua...) e os da lista "semSombra" da luz nao bloqueiam.
+// lança um raio de luz e devolve até onde ele chega (mesma regra da sombra: ignora castsShadow = false e semSombra)
 static bool raioDaLuz(const Light& L, const Vec3& o, const Vec3& d, double maxT, double& tFim) {
     tFim = maxT;
     bool bateu = false;
@@ -2514,7 +2393,7 @@ static bool raioDaLuz(const Light& L, const Vec3& o, const Vec3& d, double maxT,
     return bateu;
 }
 
-// Desenha o raio como uma reta do inicio ate onde bate (com um pontinho no ponto de impacto).
+// desenha o raio como uma reta até onde ele bate
 static void tracaRaio(HDC dc, const Camera& cam, const Light& L, const Vec3& o, const Vec3& d, double maxT, Vec3* fim = nullptr) {
     double t;
     bool bateu = raioDaLuz(L, o, d, maxT, t);
@@ -2531,11 +2410,9 @@ static void tracaRaio(HDC dc, const Camera& cam, const Light& L, const Vec3& o, 
     if (fim) *fim = f;
 }
 
-// Desenha UMA reta: a direcao para onde a luz ESCOLHIDA na aba Luzes esta apontando.
-//   lua (direcional): sai do centro da esfera "lua" e segue a direcao L.dir
-//   lampiao (spot)  : sai da posicao e segue o eixo do cone (L.dir)
-//   farol (pontual) : nao tem direcao (ilumina para todos os lados); a reta e so um exemplo (para frente e um pouco para baixo)
-// A reta vai ate o primeiro objeto que bloqueia a luz (mesma regra da sombra), com um "+" no ponto de impacto.
+// desenha UMA reta: a direção da luz escolhida na aba Luzes
+//   lua: sai da esfera e segue L.dir | lampião: segue o eixo do cone | farol: não tem direção, a reta é só um exemplo
+// vai até o primeiro objeto que bloqueia a luz, com um "+" no ponto de impacto
 static void desenhaLuzes(HDC dc, const Camera& cam) {
     SetBkMode(dc, TRANSPARENT);
     int s = (int)SendMessage(hLCombo, CB_GETCURSEL, 0, 0);
@@ -2607,7 +2484,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
 
-    case WM_LBUTTONDOWN: {                                   // PICK: clique na imagem
+    case WM_LBUTTONDOWN: {                                   // pick: clique na imagem
         int px = LOWORD(lp) - IMGX, py = HIWORD(lp) - IMGY;
         if (px >= 0 && px < IW && py >= 0 && py < IH) {
             Camera cam = prepCamera();
@@ -2641,7 +2518,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 gPivObj = nullptr;
                 static const double dv[6][3] = {{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}};
                 int k = id - ID_MOVE;
-                gSelObj->apply(translation(Vec3(dv[k][0], dv[k][1], dv[k][2]) * step));   // TRANSLACAO (passo digitado)
+                gSelObj->apply(translation(Vec3(dv[k][0], dv[k][1], dv[k][2]) * step));   // translacao (passo digitado)
                 syncLights();
                 gScene.updateBoxes();                    // objeto mudou de lugar: refaz as caixas da cena
                 gHasPick = false;
@@ -2649,8 +2526,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 renderFrame(1);
             }
         } else if (id >= ID_ROT && id < ID_ROT + 6) {
-            // ROTACAO do objeto selecionado: o passo digitado (graus) em torno de um eixo (X, Y ou Z do mundo) que passa
-            // pelo PONTO DE REFERENCIA escolhido (base, centro ou ponto digitado). Matriz = T(ref) * R * T(-ref).
+            // rotação em X, Y ou Z do mundo, com o passo digitado, em torno do ponto de referência: T(ref) * R * T(-ref)
             Vec3 lo, hi;
             double passo = 0;
             if (!getNum(hEdStepRot, passo) || !(passo > 0 && passo < 1e6)) {
@@ -2689,7 +2565,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             bool on = (SendMessage(hChk[k], BM_GETCHECK, 0, 0) == BST_CHECKED);
             if (k < 3) {
                 if (k < (int)gScene.lights.size()) gScene.lights[k].enabled = on;
-            } else if (!on && !gAmbOff) {                    // apaga a luz AMBIENTE (guarda o valor para religar)
+            } else if (!on && !gAmbOff) {                    // apaga a luz ambiente (guarda o valor para religar)
                 gAmbSave = gScene.ambient; gScene.ambient = Vec3(0, 0, 0); gAmbOff = true;
             } else if (on && gAmbOff) {
                 gScene.ambient = gAmbSave; gAmbOff = false;
@@ -2806,14 +2682,14 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
 
     MSG m;
     while (GetMessageA(&m, NULL, 0, 0) > 0) {
-        // Camera pelo teclado, so quando o foco NAO esta num campo de texto / lista
+        // Camera pelo teclado, so quando o foco nao esta num campo de texto / lista
         if (m.message == WM_KEYDOWN) {
             char cls[16] = {0};
             GetClassNameA(GetFocus(), cls, sizeof(cls));
             bool typing = (lstrcmpiA(cls, "Edit") == 0 || lstrcmpiA(cls, "ComboBox") == 0);
             if (!typing && navCamera(m.wParam)) continue;
         }
-        // Nos campos da camera avancada: ENTER aplica, TAB / SHIFT+TAB pula de campo
+        // Nos campos da camera avancada: Enter aplica, TAB / Shift+TAB pula de campo
         if (m.message == WM_KEYDOWN && (m.wParam == VK_RETURN || m.wParam == VK_TAB)) {
             int idx = -1;
             for (int i = 0; i < nAdv; i++) if (m.hwnd == hAdv[i]) idx = i;
