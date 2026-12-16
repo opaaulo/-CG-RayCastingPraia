@@ -1583,6 +1583,7 @@ static std::vector<uint32_t> gPixels(IW * IH);
 static BITMAPINFO gBmi;
 static HWND hMain, hInfo, hChk[4];                 // Lua, Farol, Lampiao, Ambiente
 static Object* gSelObj = nullptr;
+static Object* gPivObj = nullptr;       // objeto cujo pivo de giro esta guardado (ver refPointGiro)
 static bool gHasPick = false;
 static int gPickX = 0, gPickY = 0;
 
@@ -1787,7 +1788,7 @@ static void applyAdvanced() {
 static void resetAll() {
     if (MessageBoxA(hMain, "Resetar o projeto inteiro (objetos, cores, luzes e camera)?", "Resetar tudo",
                     MB_YESNO | MB_ICONQUESTION) != IDYES) return;
-    gSelObj = nullptr; gSelected = nullptr; gHasPick = false;
+    gSelObj = nullptr; gSelected = nullptr; gHasPick = false; gPivObj = nullptr;
     gScene = Scene();                    // cena vazia (solta os objetos antigos)
     buildScene(gScene);                  // mesma construcao do inicio do programa
     for (int k = 0; k < 4; k++) SendMessage(hChk[k], BM_SETCHECK, BST_CHECKED, 0);
@@ -1880,8 +1881,25 @@ static bool refPoint(const Vec3& lo, const Vec3& hi, Vec3& out) {
     return true;
 }
 
+// PIVO DOS GIROS: o ponto de referencia e calculado UMA vez (na caixa do objeto como ele esta) e fica guardado enquanto voce so
+// gira o mesmo objeto com a mesma escolha. Sem isso, cada clique recalculava o pivo na caixa ja girada ("base" e "centro" da caixa
+// mudam a cada giro) e o objeto saia andando: 24 giros de 15 graus nao voltavam ao lugar. Qualquer outra acao (mover, escalar,
+// cisalhar, espelhar, ir para) apaga a memoria do pivo.
+static Vec3 gPivPt;
+static int gPivKey = -1;
+static bool refPointGiro(const Vec3& lo, const Vec3& hi, Vec3& out) {
+    if (SendMessage(hRefTyped, BM_GETCHECK, 0, 0) == BST_CHECKED) return refPoint(lo, hi, out);   // ponto digitado ja e fixo
+    int key = (int)SendMessage(hRefX, CB_GETCURSEL, 0, 0) * 9 + (int)SendMessage(hRefY, CB_GETCURSEL, 0, 0) * 3 +
+              (int)SendMessage(hRefZ, CB_GETCURSEL, 0, 0);
+    if (gPivObj == gSelObj && gPivKey == key) { out = gPivPt; return true; }
+    if (!refPoint(lo, hi, out)) return false;
+    gPivObj = gSelObj; gPivPt = out; gPivKey = key;
+    return true;
+}
+
 static void objectAction(int k) {
     if (!gSelObj) { updateInfo("Selecione um objeto: clique nele\nna imagem (pick)."); return; }
+    if (k != 3) gPivObj = nullptr;                             // so o giro por eixo arbitrario mantem o pivo guardado
     Vec3 lo, hi;
     if (!gSelObj->bounds(lo, hi)) { updateInfo("Este objeto nao tem caixa:\ncentro indefinido."); return; }
     Vec3 c = (lo + hi) * 0.5;
@@ -1915,7 +1933,7 @@ static void objectAction(int k) {
         if (length(ax) < 1e-9) { updateInfo("O eixo nao pode ser (0,0,0)."); return; }
         // O eixo passa pelo PONTO DE REFERENCIA (a "dobradica"): base, centro ou ponto digitado.
         Vec3 pivo;
-        if (!refPoint(lo, hi, pivo)) return;
+        if (!refPointGiro(lo, hi, pivo)) return;
         gSelObj->apply(around(Quat::fromAxisAngle(normalize(ax), ang).toMatrix(), pivo));
         break;
     }
@@ -2617,7 +2635,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             double step = 0;
             if (!getNum(hEdStepMove, step) || !(step > 0 && step < 1e6)) {
                 updateInfo("Passo de mover invalido:\ndigite um numero maior que 0.");
-            } else if (gSelObj) {
+            } else if (!gSelObj) {
+                updateInfo("Selecione um objeto: clique nele\nna imagem (pick).");
+            } else {
+                gPivObj = nullptr;
                 static const double dv[6][3] = {{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}};
                 int k = id - ID_MOVE;
                 gSelObj->apply(translation(Vec3(dv[k][0], dv[k][1], dv[k][2]) * step));   // TRANSLACAO (passo digitado)
@@ -2634,12 +2655,14 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             double passo = 0;
             if (!getNum(hEdStepRot, passo) || !(passo > 0 && passo < 1e6)) {
                 updateInfo("Passo de girar invalido:\ndigite um numero maior que 0.");
-            } else if (gSelObj && gSelObj->bounds(lo, hi)) {
+            } else if (!gSelObj) {
+                updateInfo("Selecione um objeto: clique nele\nna imagem (pick).");
+            } else if (gSelObj->bounds(lo, hi)) {
                 int k = id - ID_ROT;                       // 0,1 = X- X+ | 2,3 = Y- Y+ | 4,5 = Z- Z+
                 double ang = (k % 2 == 0) ? -passo : passo;
                 Mat4 R = (k < 2) ? rotationX(ang) : (k < 4) ? rotationY(ang) : rotationZ(ang);
                 Vec3 ref;
-                if (!refPoint(lo, hi, ref)) return 0;
+                if (!refPointGiro(lo, hi, ref)) return 0;
                 gSelObj->apply(around(R, ref));
                 syncLights();
                 gScene.updateBoxes();                      // objeto girou: refaz as caixas da cena
